@@ -74,6 +74,14 @@ try:
     check("outside address saved", ask("/settings", {"mode": "url", "url": "https://music.example.com/"}, c)[1]["address"] == "https://music.example.com")
     check("the device must ask again", call(dev, "/tv/list")[0] == 401 and dev.login() == 200 and dev.away == "https://music.example.com")
     check("TV list", len(call(dev, "/tv/list")[1]["items"]) == 3)
+    check("pictures only from the music sites", call(dev, "/art?u=http%3A%2F%2F192.168.1.1%2Fa.jpg&w=88&h=88")[0] == 400 and call(dev, "/art?u=https%3A%2F%2Fexample.com%2Fa.jpg&w=88&h=88")[0] == 400)
+    jar = "\n".join("\t".join(x) for x in ((".youtube.com", "TRUE", "/", "TRUE", "0", "LOGIN_INFO", "yt-secret"), (".soundcloud.com", "TRUE", "/", "TRUE", "0", "oauth_token", "2-111-222-secret"), (".bank.com", "TRUE", "/", "TRUE", "0", "sid", "bank-secret")))
+    check("accounts need a login", ask("/accounts", {"cookies": jar})[0] == 401 and ask("/accounts", {"cookies": jar}, OUT)[0] == 404)
+    check("accounts saved", ask("/accounts", {"cookies": jar}, c)[1] == {"youtube": True, "soundcloud": True})
+    kept = "".join(f.read_text("utf-8") for f in Path(d.name).iterdir())
+    check("only the needed cookies are kept", "yt-secret" in kept and "bank" not in kept and "secret" not in json.dumps(ask("/status", None, c)[1]))
+    check("a file without an account", ask("/accounts", {"cookies": "x"}, c)[0] == 400)
+    check("accounts removed", [ask("/accounts", {"remove": k}, c)[0] for k in ("youtube", "soundcloud")] == [200, 200] and not (Path(d.name) / "youtube.txt").exists())
     check("bad ids refused", call(dev, "/yt/audio?id=..")[0] == 400 and call(dev, "/sc/audio?id=a")[0] == 400 and call(dev, "/nothing")[0] == 404)
     for _ in range(12):
         s = ask("/login", {"code": "9999999999"})[0]

@@ -22,7 +22,7 @@ li time{flex:none;width:4.6em;color:var(--dim);font-variant-numeric:tabular-nums
 .none{color:var(--dim)}
 form{max-width:360px}label{display:block;margin-bottom:6px}
 input,button{font:inherit;width:100%;min-height:48px;padding:8px 14px;border-radius:8px;border:1px solid var(--dim);background:var(--bg);color:inherit}
-select{font:inherit;width:100%;min-height:48px;padding:8px;border-radius:8px;border:1px solid var(--dim);background:var(--bg);color:inherit}#code{font-size:22px;letter-spacing:.08em}#away{max-width:560px}#away div{margin-top:12px}#away p{margin-top:8px}code{overflow-wrap:anywhere}button{margin-top:12px;border:0;background:#10223a;color:#fff;font-weight:600;cursor:pointer}
+select{font:inherit;width:100%;min-height:48px;padding:8px;border-radius:8px;border:1px solid var(--dim);background:var(--bg);color:inherit}#code{font-size:22px;letter-spacing:.08em}#away,#accounts{max-width:560px}#accounts p{margin-top:8px}#out{background:none;border:1px solid var(--dim);color:inherit}#away div{margin-top:12px}#away p{margin-top:8px}code{overflow-wrap:anywhere}button{margin-top:12px;border:0;background:#10223a;color:#fff;font-weight:600;cursor:pointer}
 :focus-visible{outline:3px solid var(--fill);outline-offset:2px}
 footer{color:var(--dim);font-size:14px;margin-top:32px}
 [hidden]{display:none!important}
@@ -44,6 +44,16 @@ footer{color:var(--dim);font-size:14px;margin-top:32px}
     <h2>Dữ liệu gửi tới máy trong 60 phút</h2>
     <div id="bars" role="img"></div><p class="ends"><span>60 phút trước</span><span id="peak"></span><span>Bây giờ</span></p>
     <h2>Hoạt động gần đây</h2><ul id="events"></ul>
+    <h2>Tài khoản cho bảng feed</h2>
+    <form id="accounts">
+      <p id="who"></p>
+      <label for="file">Tệp cookies.txt của trình duyệt đang đăng nhập YouTube hoặc SoundCloud</label>
+      <input id="file" type="file" accept=".txt,text/plain" required>
+      <p>Server chỉ giữ phần của YouTube và SoundCloud, lưu trên máy này, dùng để lấy bảng feed và danh sách của bạn. Tệp này có quyền như đăng nhập, đừng gửi cho ai. YouTube có thể khóa tài khoản dùng kiểu này, nên dùng tài khoản phụ.</p>
+      <button>Thêm tài khoản</button>
+      <button type="button" id="out" hidden>Xóa tài khoản đã lưu</button>
+      <p id="added" role="status"></p>
+    </form>
     <h2>Dùng ngoài nhà</h2>
     <form id="away">
       <label for="mode">Cách máy gọi về server khi không ở nhà</label>
@@ -64,6 +74,11 @@ const kinds={music:'thẻ nhớ',youtube:'YouTube',soundcloud:'SoundCloud',video
 let timer=0,filled=false;
 function modes(){for(const m of ['forward','url'])$('m-'+m).hidden=$('mode').value!=m}
 function fill(a){$('mode').value=a.mode;$('port').value=a.port;$('url').value=a.url;$('inside').textContent=a.inside;$('funnel').textContent='sudo tailscale funnel --bg '+a.inside;$('saved').textContent=a.address?'Khi ở ngoài, máy sẽ gọi '+a.address:'';modes()}
+function accounts(a){const n=[a.youtube&&'YouTube',a.soundcloud&&'SoundCloud'].filter(Boolean);$('who').textContent=n.length?'Đã có: '+n.join(', ')+'.':'Chưa có tài khoản. Bảng feed dựa vào những bài đã nghe.';$('out').hidden=!n.length;held=a}
+let held={};
+async function account(b){const r=await fetch('accounts',{method:'POST',body:JSON.stringify(b)}),j=await r.json();if(!r.ok)throw Error(j.error);accounts(j)}
+$('accounts').onsubmit=async e=>{e.preventDefault();try{await account({cookies:await $('file').files[0].text()});$('accounts').reset();$('added').textContent='Đã lưu. Mở lại bảng feed trên máy để xem.'}catch(x){$('added').textContent=x.message}};
+$('out').onclick=async()=>{if(!confirm('Xóa tài khoản đã lưu trên server?'))return;try{for(const k of ['youtube','soundcloud'])if(held[k])await account({remove:k});$('added').textContent='Đã xóa'}catch(x){$('added').textContent=x.message}};
 $('mode').onchange=modes;
 $('away').onsubmit=async e=>{e.preventDefault();$('saved').textContent='Đang lưu';
   try{const r=await fetch('settings',{method:'POST',body:JSON.stringify({mode:$('mode').value,url:$('url').value,port:+$('port').value})}),j=await r.json();
@@ -92,7 +107,7 @@ async function load(){
   try{
     const r=await fetch('status');
     if(r.status==401){show(false);return}
-    const s=await r.json();draw(s);if(!filled){fill(s.away);filled=true}show(true);
+    const s=await r.json();draw(s);if(!filled){fill(s.away);accounts(s.accounts);filled=true}show(true);
   }catch{$('sub').textContent='Không gọi được server, đang thử lại.'}
   timer=setTimeout(load,document.hidden?15000:2000);
 }

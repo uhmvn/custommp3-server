@@ -27,6 +27,15 @@ Ghép máy với server ở nhà một lần trước. Sau đó mở trang theo 
 
 Trang theo dõi không mở ra Internet. Muốn xem từ xa, cài Tailscale trên điện thoại rồi mở địa chỉ Tailscale của server.
 
+## Bảng feed
+
+Máy có mục **Dành cho bạn** cho SoundCloud và YouTube (firmware 1.6.0 trở lên).
+
+- Không cần tài khoản: feed lấy từ những bài đã nghe, nhạc đã thích của tên SoundCloud nhập trong Hub, và nhạc đang thịnh hành.
+- Muốn đúng feed của tài khoản: đăng nhập YouTube hoặc SoundCloud trên trình duyệt máy tính, xuất tệp `cookies.txt` (định dạng Netscape, bằng tiện ích trình duyệt mà bạn tin tưởng), rồi chọn tệp đó trong trang theo dõi, mục **Tài khoản cho bảng feed**.
+
+Tệp này có quyền như đăng nhập, đừng gửi cho ai. Server chỉ giữ phần của YouTube và SoundCloud, và chỉ dùng để lấy feed cùng danh sách của bạn, không dùng khi phát. YouTube có thể khóa tài khoản dùng kiểu này, nên dùng tài khoản phụ. Xuất trong cửa sổ ẩn danh rồi đóng cửa sổ đó thì tệp dùng được lâu hơn.
+
 ## Các lệnh khác
 
 Thêm phần này vào sau chữ `sh` của lệnh cài:
@@ -42,7 +51,8 @@ Nếu cổng 8765 đã có chương trình khác dùng, thay `sudo sh` bằng `s
 
 ## Dữ liệu và bảo mật
 
-- Mọi thứ nằm trong `/DATA/AppData/custommp3-server` (máy Linux khác: `/opt/custommp3-server`). Danh sách kênh TV ở `data/channels.json`.
+- Mọi thứ nằm trong `/DATA/AppData/custommp3-server` (máy Linux khác: `/opt/custommp3-server`). Danh sách kênh TV ở `data/channels.json`. Mã những bài vừa nghe nằm ở `data/history.json`, dùng cho bảng feed.
+- Mục Xem thêm lấy đài từ radio-browser.info và kênh TV từ danh sách công khai iptv-org. Đài và kênh do người khác vận hành, có thể ngừng phát.
 - Mã 10 số chỉ dùng được trong mạng nhà hoặc qua Tailscale. Nhập sai 10 lần trong 10 phút thì phải chờ. Ai cũng tải được chương trình này, nhưng không có mã thì không dùng được server của bạn.
 - Sau khi có mạng, máy gửi một gói đăng nhập duy nhất. Lần đầu ở nhà, máy dùng mã 10 số và nhận một khóa dài 32 byte. Từ ngoài nhà, server chỉ nhận khóa dài này. Mỗi yêu cầu sau đó chỉ kèm một chữ ký ngắn, dùng được một lần. Mã và khóa không được gửi đi ở dạng đọc được.
 - Từ Internet, server chỉ trả lời máy đã đăng nhập, mọi thứ khác bị từ chối.

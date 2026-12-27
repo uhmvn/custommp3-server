@@ -19,11 +19,12 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import catalog
 import link
 import media
 import yt_dlp
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 PORT = int(os.environ.get("PORT") or 8765)
 HOST = os.environ.get("HOST", "0.0.0.0")
 DATA = Path(os.environ.get("DATA", "/data"))
@@ -33,6 +34,8 @@ KEY = b""  # made from the code
 TAILSCALE = ipaddress.ip_network("100.64.0.0/10")
 logins = None
 slots = threading.BoundedSemaphore(3)  # conversions running at once
+ahead_slots = threading.BoundedSemaphore(1)  # and one that stores the next song
+pictures = catalog.Cache()
 
 
 class Monitor:
@@ -94,7 +97,7 @@ class Monitor:
         with self.lock:
             now = time.time()
             return {"now": now, "started": self.started, "version": VERSION, "ytdlp": yt_dlp.version.__version__,
-                    "device": self.device, "ip": self.ip, "seen": self.seen, "online": now - self.seen < 150, "outside": self.outside, "away": away.report(),
+                    "device": self.device, "ip": self.ip, "seen": self.seen, "online": now - self.seen < 150, "outside": self.outside, "away": away.report(), "accounts": catalog.accounts.report(),
                     "active": [{k: v for k, v in a.items()} for a in self.active.values()], "events": list(self.events),
                     "minutes": list(self.minutes), "today": self.days.get(time.strftime("%Y-%m-%d"), [0, 0]),
                     "total": [sum(d[0] for d in self.days.values()), sum(d[1] for d in self.days.values())]}
@@ -196,6 +199,7 @@ monitor, away, guard, sessions = None, None, Guard(), {}
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "CustomMP3"
+    protocol_version = "HTTP/1.1"
     sys_version = ""
     timeout = 20
 
@@ -208,6 +212,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(b)))
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Connection", "close")
         for k, v in headers:
             self.send_header(k, v)
         self.end_headers()
@@ -249,19 +254,21 @@ class Handler(BaseHTTPRequestHandler):
         monitor.count(got=len(self.requestline) + len(bytes(self.headers)) + int(self.headers.get("Content-Length") or 0))
         return True
 
-    def stream(self, args, mime, what, vid):  # args() looks the addresses up
-        title = monitor.titles.get(vid) or vid
-        if not slots.acquire(blocking=False):
-            monitor.event(f"{what}: {title}, server đang bận", False)
+    def stream(self, args, mime, what, vid, ahead=False):
+        """args(fresh) looks the addresses up. ahead: the device stores the next song on its card."""
+        title, room = monitor.titles.get(vid) or vid, ahead_slots if ahead else slots
+        if not room.acquire(blocking=False):
+            if not ahead:
+                monitor.event(f"{what}: {title}, server đang bận", False)
             return self.reply({"error": "Server đang bận"}, 503)
-        p, n, sent = None, next(monitor.ids), 0
-        run = {"id": n, "what": what, "title": title, "since": time.time(), "bytes": 0}
+        p, n, began = None, next(monitor.ids), time.time()
+        run = {"id": n, "what": what + (" (tải trước)" if ahead else ""), "title": title, "since": began, "bytes": 0}
         with monitor.lock:
             monitor.active[n] = run
         try:
-            for _ in range(3):  # YouTube refuses about one address in eight; a new one works
-                p = subprocess.Popen([media.FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin", *args()], stdout=subprocess.PIPE)
-                first = p.stdout.read(8192)
+            for attempt in range(3):  # YouTube refuses about one address in eight; a new one works
+                p = subprocess.Popen([media.FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin", *args(attempt > 0)], stdout=subprocess.PIPE)
+                first = p.stdout.read(4096)
                 if first:
                     break
                 p.kill()
@@ -269,17 +276,23 @@ class Handler(BaseHTTPRequestHandler):
             if not first:
                 monitor.event(f"{what}: {title}, không chuyển đổi được", False)
                 return self.reply({"error": "Không chuyển đổi được"}, 502)
-            monitor.event(f"{what}: {title}")
+            if not ahead:
+                monitor.event(f"{what}: {title} (chờ {time.time() - began:.1f} giây)")
+            chunked = self.request_version == "HTTP/1.1"
             self.send_response(200)
             self.send_header("Content-Type", mime)
             self.send_header("Connection", "close")
+            if chunked:  # so that the device can tell the end of a song from a lost connection
+                self.send_header("Transfer-Encoding", "chunked")
             self.end_headers()
             self.connection.settimeout(900)  # a paused device reads nothing for a while
             while first:
-                self.wfile.write(first)
+                self.wfile.write(b"%x\r\n%b\r\n" % (len(first), first) if chunked else first)
                 run["bytes"] += len(first)
                 monitor.count(sent=len(first))
-                first = p.stdout.read(16384)
+                first = p.stdout.read1(16384)
+            if chunked and p.wait() == 0:
+                self.wfile.write(b"0\r\n\r\n")
         except OSError:
             pass  # the device stopped listening
         finally:
@@ -288,7 +301,14 @@ class Handler(BaseHTTPRequestHandler):
                 p.wait()
             with monitor.lock:
                 monitor.active.pop(n, None)
-            slots.release()
+            room.release()
+
+    def picture(self, q):
+        url, w, h = q.get("u", ""), int(q["w"]), int(q["h"])
+        host = urllib.parse.urlsplit(url).hostname or ""
+        if not url.startswith("https://") or not host.endswith((".sndcdn.com", ".ytimg.com")) or not (16 <= w <= 480 and 16 <= h <= 480):
+            return self.reply({"error": "Ảnh không đúng"}, 400)
+        self.reply(picture(url, w, h), mime="image/jpeg")
 
     def items(self, items, what):
         monitor.remember(items)
@@ -325,6 +345,15 @@ class Handler(BaseHTTPRequestHandler):
                 s = json.loads(self.body(1024))
                 away.set(str(s.get("mode")), str(s.get("url", "")), s.get("port") or PORT)
                 self.reply(away.report())
+            elif path == "/accounts":
+                if not self.signed_in():
+                    return self.reply({"error": "Chưa đăng nhập"}, 401)
+                s = json.loads(self.body(512 * 1024))
+                if s.get("remove"):
+                    catalog.accounts.remove(s["remove"])
+                elif not catalog.accounts.add(str(s.get("cookies", ""))):
+                    return self.reply({"error": "Không thấy tài khoản YouTube hay SoundCloud đã đăng nhập trong tệp này"}, 400)
+                self.reply(catalog.accounts.report())
             elif path == "/login":
                 if guard.blocked(ip):
                     return self.reply({"error": "Sai mã nhiều lần, thử lại sau 10 phút"}, 429)
@@ -361,53 +390,104 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(monitor.report() if self.signed_in() else {"error": "Chưa đăng nhập"}, 200 if self.signed_in() else 401)
             if self.device_ok():
                 self.device_get(u.path, q)
-        except (OSError, yt_dlp.utils.YoutubeDLError, ValueError, KeyError, IndexError) as e:
+        except (OSError, yt_dlp.utils.YoutubeDLError, ValueError, KeyError, IndexError, TypeError, StopIteration, subprocess.TimeoutExpired) as e:
             if isinstance(e, (BrokenPipeError, ConnectionError)):
                 return
             monitor.event(f"{u.path}: {str(e)[:200]}", False)
             try:
-                self.reply({"error": "Không tải được nội dung", "items": []}, 502)
+                self.reply({"error": str(e) if type(e) is ValueError else "Không tải được nội dung", "items": []}, 502)
             except OSError:
                 pass
 
     def device_get(self, path, q):
-        vid, t = q.get("id", ""), max(0, int(q.get("t", 0)))
+        vid, t, ahead = q.get("id", ""), max(0, int(q.get("t", 0))), q.get("ahead") == "1"
+        if path == "/art":
+            return self.picture(q)
+        if path in ("/feed/youtube", "/feed/soundcloud"):
+            kind, page = path.rsplit("/", 1)[1], max(0, int(q.get("page", 0)))
+            items = catalog.feed(kind, q.get("user", "") if kind == "soundcloud" else "", page, q.get("fresh") == "1" and page == 0)
+            if q.get("w") and q.get("h"):  # the device asks for these pictures next
+                for i in items:
+                    catalog.pool.submit(warm, i.get("art") or thumbnail(i["id"]), int(q["w"]), int(q["h"]))
+            return self.items(items, "Bảng feed " + ("YouTube" if kind == "youtube" else "SoundCloud"))
         if path == "/yt/search":
-            return self.items(media.yt_search(q.get("q", "")), f"Tìm YouTube: {q.get('q', '')}")
+            s = q.get("q", "")
+            return self.items(catalog.cache.get(("yt", s), 1800, lambda: media.yt_search(s)), f"Tìm YouTube: {s}")
         if path in ("/yt/audio", "/yt/video"):
-            if len(vid) != 11 or not vid.replace("-", "").replace("_", "").isalnum():
+            if not youtube_id(vid):
                 return self.reply({"error": "Mã video không đúng"}, 400)
-            page = "https://www.youtube.com/watch?v=" + vid
-            if path == "/yt/audio":
-                return self.stream(lambda: media.audio_args(media.media(page, "ba/b")[0], t), "audio/mpeg", "Nhạc YouTube", vid)
+            page, sound = "https://www.youtube.com/watch?v=", path == "/yt/audio"
+            fmt = "ba/b" if sound else media.SMALL
+            if youtube_id(q.get("next", "")):
+                catalog.pool.submit(catalog.quietly, media.media, page + q["next"], fmt)
+            if not t and not ahead:
+                catalog.history.add("youtube", vid)
 
-            def video():
-                parts, live = media.media(page, media.SMALL)
-                return media.video_args(parts, 0 if live else t)
-            return self.stream(video, "video/x-msvideo", "Video YouTube", vid)
+            def args(fresh):
+                parts, live = media.media(page + vid, fmt, fresh)
+                return media.audio_args(parts, t) if sound else media.video_args(parts, 0 if live else t)
+            return self.stream(args, "audio/mpeg" if sound else "video/x-msvideo", "Nhạc YouTube" if sound else "Video YouTube", vid, ahead)
         if path == "/sc/search":
             s = q.get("q", "")
             if s.startswith(("http://", "https://")):
                 host = (urllib.parse.urlsplit(s).hostname or "").removeprefix("www.").removeprefix("m.")
-                return self.items(media.sc_items(s) if host == "soundcloud.com" else [], "Mở SoundCloud")
-            return self.items(media.sc_items("scsearch20:" + s), f"Tìm SoundCloud: {s}")
-        if path in ("/sc/likes", "/sc/playlists"):
-            what = "likes" if path == "/sc/likes" else "sets"
-            return self.items(media.sc_items(f"https://soundcloud.com/{media.sc_name(q.get('user', ''))}/{what}"), f"SoundCloud {what}")
+                return self.items(catalog.sc_open(s) if host in ("soundcloud.com", "on.soundcloud.com") else [], "Mở SoundCloud")
+            return self.items(catalog.sc_search(s), f"Tìm SoundCloud: {s}")
+        if path == "/sc/likes":
+            return self.items(catalog.sc_likes(q.get("user", "")), "SoundCloud đã thích")
+        if path == "/sc/playlists":
+            return self.items(catalog.sc_sets(q.get("user", "")), "SoundCloud playlist")
         if path in ("/sc/playlist", "/sc/audio"):
             if not vid.isascii() or not vid.isdigit():
                 return self.reply({"error": "Mã bài không đúng"}, 400)
             if path == "/sc/playlist":
-                return self.items(media.sc_items("https://api.soundcloud.com/playlists/" + vid), "Mở playlist SoundCloud")
-            return self.stream(lambda: media.audio_args(media.media("https://api.soundcloud.com/tracks/" + vid, "ba/b")[0], t), "audio/mpeg", "SoundCloud", vid)
+                return self.items(catalog.sc_playlist(vid), "Mở playlist SoundCloud")
+            page, following = "https://api.soundcloud.com/tracks/", q.get("next", "")
+            if following.isascii() and following.isdigit():
+                catalog.pool.submit(catalog.quietly, media.media, page + following, "ba/b")
+            if not t and not ahead:
+                catalog.history.add("soundcloud", vid)
+            return self.stream(lambda fresh: media.audio_args(media.media(page + vid, "ba/b", fresh)[0], t), "audio/mpeg", "SoundCloud", vid, ahead)
+        if path == "/radio/more":
+            return self.items(catalog.more_radio(), "Thêm đài radio")
+        if path == "/tv/more":
+            return self.items([{k: v for k, v in c.items() if k != "url"} for c in catalog.more_tv()], "Thêm kênh TV")
         if path in ("/tv/list", "/tv/play"):
             tv = json.loads((DATA / "channels.json").read_text("utf-8")).get("tv", [])
             if path == "/tv/list":
                 return self.reply({"items": [{"id": str(i), "title": c["name"], "artist": "", "duration": 0} for i, c in enumerate(tv)]})
+            if vid.startswith("m"):
+                c = next(c for c in catalog.more_tv() if c["id"] == vid)
+                return self.stream(lambda fresh: media.video_args([(c["url"], {})]), "video/x-msvideo", "TV", c["title"])
             c = tv[int(vid)]
             direct = urllib.parse.urlsplit(c["url"]).path.endswith((".m3u8", ".ts", ".mpd"))
-            return self.stream(lambda: media.video_args([(c["url"], {})] if direct else media.media(c["url"], media.SMALL)[0]), "video/x-msvideo", "TV", c["name"])
+            return self.stream(lambda fresh: media.video_args([(c["url"], {})] if direct else media.media(c["url"], media.SMALL, fresh)[0]), "video/x-msvideo", "TV", c["name"])
         self.reply({"error": "Không có địa chỉ này"}, 404)
+
+
+def youtube_id(v):
+    return len(v) == 11 and v.replace("-", "").replace("_", "").isalnum()
+
+
+def thumbnail(vid):
+    return f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg"
+
+
+def picture(url, w, h):
+    """A JPEG of exactly this size, of the plain kind that the device can decode."""
+    def make():
+        p = subprocess.run([media.FFMPEG, "-hide_banner", "-loglevel", "error", *media.picture_args(w, h)], input=catalog.fetch(url), stdout=subprocess.PIPE, timeout=15)
+        if not p.stdout:
+            raise ValueError("no picture")
+        return p.stdout
+    return pictures.get((url, w, h), 86400, make)
+
+
+def warm(url, w, h):
+    try:
+        picture(url, w, h)
+    except Exception:  # the device's own request will report it
+        pass
 
 
 class Server(ThreadingHTTPServer):
@@ -452,6 +532,7 @@ def main():
     if len(code) != 10 or not code.isascii() or not code.isdigit():
         sys.exit("The code must have 10 digits")
     KEY = link.derive(code)
+    catalog.setup(DATA)
     logins = link.Logins(KEY, long_key())
     away = Away()
     monitor = Monitor()

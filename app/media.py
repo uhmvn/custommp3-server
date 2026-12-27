@@ -1,4 +1,6 @@
-"""Finds YouTube, SoundCloud and TV and converts them to what the device can play."""
+"""Finds YouTube videos and converts sound, video and pictures to what the device can play."""
+import threading
+import time
 from urllib.parse import urlsplit
 
 import imageio_ffmpeg
@@ -27,38 +29,28 @@ def yt_search(q, n=20):
              "duration": int(e.get("duration") or 0)} for e in found if e and len(e.get("id") or "") == 11][:n]
 
 
-def sc_items(url):
-    """Public SoundCloud tracks and playlists. Nobody is signed in here."""
-    with ydl(extract_flat=True, playlistend=50) as y:
-        r = y.extract_info(url, download=False)
-    items = []
-    for e in (list(r["entries"]) if "entries" in r else [r]):
-        page = e.get("webpage_url") or e.get("url") or ""
-        path = urlsplit(page).path.strip("/").split("/")
-        if not e or not str(e.get("id") or "").isdigit():
-            continue
-        words = path[-1].replace("-", " ").capitalize()  # playlists come without titles
-        art = next((t["url"] for t in e.get("thumbnails") or [] if t.get("id") == "t300x300"), "")
-        items.append({"id": str(e["id"]), "title": e.get("title") or words, "artist": e.get("uploader") or path[0].replace("-", " "),
-                      "duration": int(e.get("duration") or 0), "art": art, "list": "/sets/" in page})
-    return items
+_found = {}  # (page, format): (time, result). Looking an address up takes a second or more; it stays valid for hours.
+_busy = {}
 
 
-def sc_name(s):
-    """The account name out of 'name' or a pasted profile address."""
-    s = urlsplit(s).path if "//" in s else s
-    s = s.strip("/ @").split("/")[0]
-    if not s or not s.replace("-", "").replace("_", "").isalnum():
-        raise ValueError("bad account name")
-    return s
-
-
-def media(url, fmt):
+def media(url, fmt, fresh=False):
     """Direct addresses and headers for ffmpeg."""
-    with ydl(format=fmt) as y:
-        r = y.extract_info(url, download=False)
-    parts = r.get("requested_formats") or [r]
-    return [(p["url"], p.get("http_headers") or {}) for p in parts], bool(r.get("is_live"))
+    k = (url, fmt)
+    lock = _busy.setdefault(k, threading.Lock())
+    with lock:  # a second request for the same song waits for the first answer
+        t, r = _found.get(k, (0, None))
+        if r and not fresh and time.time() - t < 3600:
+            return r
+        with ydl(format=fmt) as y:
+            i = y.extract_info(url, download=False)
+        parts = i.get("requested_formats") or [i]
+        r = [(p["url"], p.get("http_headers") or {}) for p in parts], bool(i.get("is_live"))
+        _found[k] = (time.time(), r)
+        if len(_found) > 300:
+            for old in sorted(_found, key=lambda x: _found[x][0])[:100]:
+                _found.pop(old, None)
+                _busy.pop(old, None)
+        return r
 
 
 def inputs(parts, start):
@@ -81,3 +73,8 @@ def video_args(parts, start=0):
 
 def audio_args(parts, start=0):
     return [*inputs(parts, start), "-vn", "-c:a", "libmp3lame", "-b:a", "256k", "-ar", "44100", "-ac", "2", "-f", "mp3", "pipe:1"]
+
+
+def picture_args(w, h):
+    vf = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1"
+    return ["-i", "pipe:0", "-frames:v", "1", "-vf", vf, "-c:v", "mjpeg", "-pix_fmt", "yuvj420p", "-q:v", "4", "-f", "mjpeg", "pipe:1"]
