@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Server CustomMP3</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0b1726);--ink:light-dark(#10223a,#e8f1f8);--dim:light-dark(#55677c,#93a8bb);--line:light-dark(#d5dfe8,#22364a);--band:light-dark(#4fb3e8,#14405c);--band-ink:light-dark(#0b1c30,#e8f1f8);--hot:light-dark(#c24e00,#ff9447);--fill:light-dark(#ff7a1a,#ff8a35)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,"Segoe UI",sans-serif}
+header{background:var(--band);color:var(--band-ink)}
+header,main{padding:28px max(5vw,16px)}
+header>*,main>*{max-width:1040px;margin-inline:auto}
+h1{font-size:clamp(28px,5vw,42px);line-height:1.1;margin:0 0 6px}h2{font-size:20px;margin:32px auto 10px}
+p{margin:0 auto}
+dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:18px;margin:24px auto 0}
+dt{font-size:14px}dd{margin:0;font-size:22px;font-weight:600;overflow-wrap:anywhere}
+#bars{display:flex;align-items:flex-end;gap:2px;height:130px;border-bottom:1px solid var(--line)}
+#bars i{flex:1;background:var(--fill);border-radius:2px 2px 0 0}
+.ends{display:flex;justify-content:space-between;color:var(--dim);font-size:14px}
+ul{list-style:none;padding:0;margin:0 auto}li{display:flex;gap:14px;padding:9px 0;border-bottom:1px solid var(--line)}
+li time{flex:none;width:4.6em;color:var(--dim);font-variant-numeric:tabular-nums}li span{flex:1;overflow-wrap:anywhere}li b{flex:none}.bad{color:var(--hot)}
+.none{color:var(--dim)}
+form{max-width:360px}label{display:block;margin-bottom:6px}
+input,button{font:inherit;width:100%;min-height:48px;padding:8px 14px;border-radius:8px;border:1px solid var(--dim);background:var(--bg);color:inherit}
+input{font-size:22px;letter-spacing:.08em}button{margin-top:12px;border:0;background:#10223a;color:#fff;font-weight:600;cursor:pointer}
+:focus-visible{outline:3px solid var(--fill);outline-offset:2px}
+footer{color:var(--dim);font-size:14px;margin-top:32px}
+[hidden]{display:none!important}
+</style>
+<header>
+  <h1 id="title">Server CustomMP3</h1>
+  <p id="sub" role="status">Đăng nhập để xem máy đang làm gì.</p>
+  <dl id="facts" hidden></dl>
+</header>
+<main>
+  <form id="login" hidden>
+    <label for="code">Mã 10 số trên máy, mục Cài đặt, Server nhạc</label>
+    <input id="code" inputmode="numeric" autocomplete="off" maxlength="16" required>
+    <button>Đăng nhập</button>
+    <p id="wrong" class="bad" role="alert"></p>
+  </form>
+  <div id="data" hidden>
+    <h2>Đang truyền</h2><ul id="active"></ul>
+    <h2>Dữ liệu gửi tới máy trong 60 phút</h2>
+    <div id="bars" role="img"></div><p class="ends"><span>60 phút trước</span><span id="peak"></span><span>Bây giờ</span></p>
+    <h2>Hoạt động gần đây</h2><ul id="events"></ul>
+    <footer id="foot"></footer>
+  </div>
+</main>
+<script>{
+const $=i=>document.getElementById(i),el=(t,x,c)=>{const e=document.createElement(t);e.textContent=x;if(c)e.className=c;return e};
+const size=n=>n<1e3?n+' B':n<1e6?(n/1e3).toFixed(0)+' KB':n<1e9?(n/1e6).toFixed(1)+' MB':(n/1e9).toFixed(2)+' GB';
+const clock=t=>new Date(t*1e3).toLocaleTimeString('vi',{hour:'2-digit',minute:'2-digit'});
+const kinds={music:'thẻ nhớ',youtube:'YouTube',soundcloud:'SoundCloud',video:'video',radio:'radio',tv:'TV',nes:'trò chơi'},out={speaker:'Loa của máy',jack:'Jack 3,5 mm',bluetooth:'Bluetooth'};
+let timer=0;
+function show(on){$('login').hidden=on;$('data').hidden=$('facts').hidden=!on}
+function draw(s){
+  const d=s.device,n=d.now||{};
+  $('title').textContent=s.online?(n.title?(n.paused?'Đang dừng: ':'Đang phát: ')+n.title:(d.name||'CustomMP3')+' đang rảnh'):s.seen?'Mất kết nối với máy':'Đang chờ máy kết nối';
+  $('sub').textContent=s.online?[n.artist,n.title&&'từ '+(kinds[n.kind]||n.kind)].filter(Boolean).join(', ')||'Máy đã kết nối.':s.seen?'Lần cuối thấy máy lúc '+clock(s.seen)+'. Máy sẽ tự nối lại khi có Wi-Fi.':'Bật máy, dùng chung mạng Wi-Fi với server này. Máy sẽ tự tìm.';
+  const f=[['Gửi tới máy hôm nay',size(s.today[0])],['Nhận từ máy hôm nay',size(s.today[1])]];
+  if(s.seen)f.push(['Địa chỉ máy',s.ip],['Sóng Wi-Fi',s.online&&d.rssi?d.rssi+' dBm':'-'],['Âm thanh ra',d.bt_speaker||out[d.route]||'-'],['Firmware',d.version||'-']);
+  $('facts').replaceChildren(...f.map(([a,b])=>{const x=el('div','');x.append(el('dt',a),el('dd',b));return x}));
+  $('active').replaceChildren(...s.active.map(a=>{const l=el('li','');l.append(el('time',clock(a.since)),el('span',a.what+': '+a.title),el('b',size(a.bytes)));return l}));
+  if(!s.active.length)$('active').append(el('li','Không có gì đang truyền.','none'));
+  const m=new Map(s.minutes.map(x=>[x[0],x[1]])),now=Math.floor(s.now/60),v=Array.from({length:60},(_,i)=>m.get(now-59+i)||0),top=Math.max(...v,1);
+  $('bars').replaceChildren(...v.map(x=>{const i=el('i','');i.style.height=x?Math.max(2,x/top*100)+'%':'0';return i}));
+  $('peak').textContent='Cao nhất '+size(Math.max(...v))+' mỗi phút';$('bars').setAttribute('aria-label',$('peak').textContent);
+  $('events').replaceChildren(...s.events.slice(0,40).map(e=>{const l=el('li','',e.ok?'':'bad');l.append(el('time',clock(e.at)),el('span',e.text));return l}));
+  if(!s.events.length)$('events').append(el('li','Chưa có hoạt động nào.','none'));
+  $('foot').textContent='Tổng cộng đã gửi '+size(s.total[0])+', nhận '+size(s.total[1])+'. Server '+s.version+', yt-dlp '+s.ytdlp+', chạy từ '+new Date(s.started*1e3).toLocaleString('vi')+'.';
+}
+async function load(){
+  clearTimeout(timer);
+  try{
+    const r=await fetch('status');
+    if(r.status==401){show(false);return}
+    draw(await r.json());show(true);
+  }catch{$('sub').textContent='Không gọi được server, đang thử lại.'}
+  timer=setTimeout(load,document.hidden?15000:2000);
+}
+$('login').onsubmit=async e=>{
+  e.preventDefault();$('wrong').textContent='';
+  try{
+    const r=await fetch('login',{method:'POST',body:JSON.stringify({code:$('code').value})}),j=await r.json();
+    if(j.ok){$('code').value='';load()}else $('wrong').textContent=j.error;
+  }catch{$('wrong').textContent='Không gọi được server.'}
+};
+load();
+}</script>
+</html>

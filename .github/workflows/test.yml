@@ -1,0 +1,19 @@
+name: test
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Server
+        run: |
+          pip install -q yt-dlp imageio-ffmpeg
+          python test/test_server.py
+      - name: Installer
+        run: |
+          shellcheck -s sh install.sh app/run.sh
+          sudo mkdir /DATA
+          python3 test/test_install.py
