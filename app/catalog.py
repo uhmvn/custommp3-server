@@ -12,6 +12,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 
+import google
 import media
 
 API = "https://api-v2.soundcloud.com/"
@@ -128,12 +129,13 @@ class History:
             return list(self.data.get(kind, []))
 
 
-accounts = history = None
+accounts = history = youtube = None
 
 
 def setup(folder):
-    global accounts, history
+    global accounts, history, youtube
     accounts, history = Accounts(folder), History(folder)
+    youtube = google.Google(folder, cache.data.clear)
 
 
 # ---- SoundCloud -------------------------------------------------------------------------------------------
@@ -299,14 +301,50 @@ def yt_flat(url, n, cookies=False):
                 for e in r.get("entries") or [] if e and len(e.get("id") or "") == 11 and e.get("title")]
 
 
+def yt_account():
+    r = youtube.report()
+    return {"state": "ok", "name": "Tài khoản từ cookies.txt", "error": ""} if r["state"] != "ok" and accounts.cookies else r
+
+
+def yt_logout():
+    youtube.logout()
+    accounts.remove("youtube")
+
+
+def yt_mine(what, pid=""):
+    """likes, subs, playlists of the account, or one playlist."""
+    def make():
+        if youtube.signed_in():
+            return {"likes": lambda: youtube.playlist("LL"), "subs": youtube.subscriptions, "playlists": youtube.playlists, "playlist": lambda: youtube.playlist(pid)}[what]()
+        if not accounts.cookies and what != "playlist":
+            raise ValueError("Hãy đăng nhập YouTube trước")
+        if what == "playlists":
+            with media.ydl(extract_flat=True, noplaylist=False, playlistend=100, cookiefile=io.StringIO(accounts.cookies)) as y:
+                rows = y.extract_info("https://www.youtube.com/feed/playlists", download=False).get("entries") or []
+                return [{"id": e["id"], "title": e.get("title") or "", "artist": "", "duration": 0, "list": True} for e in rows if e and e.get("id")]
+        url = {"likes": "https://www.youtube.com/playlist?list=LL", "subs": ":ytsubs"}.get(what) or "https://www.youtube.com/playlist?list=" + pid
+        return yt_flat(url, 300 if what != "subs" else 100, bool(accounts.cookies))
+    return cache.get(("yt", what, pid), 600, make)
+
+
+def yt_mix(vid):
+    return quietly(yt_flat, f"https://www.youtube.com/watch?v={vid}&list=RD{vid}", 50)
+
+
 def yt_feed():
     if accounts.cookies:
         own = quietly(yt_flat, ":ytrec", 100, True)
         if own:
             return unique(own)
     played = history.get("youtube")
+    if youtube.signed_in():
+        subs, likes = pool.map(lambda w: quietly(yt_mine, w), ("subs", "likes"))
+        seeds = played[:2] + [i["id"] for i in random.sample(likes[:60], min(3, len(likes)))]
+        items = unique(weave([subs, weave(list(map(yt_mix, seeds)))]), played[:10])
+        if items:
+            return items
     if played:
-        mixes = pool.map(lambda v: quietly(yt_flat, f"https://www.youtube.com/watch?v={v}&list=RD{v}", 50), played[:4])
+        mixes = pool.map(yt_mix, played[:4])
     else:
         year = time.strftime("%Y")
         mixes = pool.map(lambda q: quietly(media.yt_search, q, 30), ("nhạc trẻ hay nhất " + year, "official music video vpop " + year, "chương trình giải trí việt nam " + year))

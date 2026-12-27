@@ -24,7 +24,7 @@ import link
 import media
 import yt_dlp
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 PORT = int(os.environ.get("PORT") or 8765)
 HOST = os.environ.get("HOST", "0.0.0.0")
 DATA = Path(os.environ.get("DATA", "/data"))
@@ -97,7 +97,7 @@ class Monitor:
         with self.lock:
             now = time.time()
             return {"now": now, "started": self.started, "version": VERSION, "ytdlp": yt_dlp.version.__version__,
-                    "device": self.device, "ip": self.ip, "seen": self.seen, "online": now - self.seen < 150, "outside": self.outside, "away": away.report(), "accounts": catalog.accounts.report(),
+                    "device": self.device, "ip": self.ip, "seen": self.seen, "online": now - self.seen < 150, "outside": self.outside, "away": away.report(), "accounts": catalog.accounts.report(), "google": catalog.youtube.report(),
                     "active": [{k: v for k, v in a.items()} for a in self.active.values()], "events": list(self.events),
                     "minutes": list(self.minutes), "today": self.days.get(time.strftime("%Y-%m-%d"), [0, 0]),
                     "total": [sum(d[0] for d in self.days.values()), sum(d[1] for d in self.days.values())]}
@@ -354,6 +354,18 @@ class Handler(BaseHTTPRequestHandler):
                 elif not catalog.accounts.add(str(s.get("cookies", ""))):
                     return self.reply({"error": "Không thấy tài khoản YouTube hay SoundCloud đã đăng nhập trong tệp này"}, 400)
                 self.reply(catalog.accounts.report())
+            elif path == "/google":
+                if not self.signed_in():
+                    return self.reply({"error": "Chưa đăng nhập"}, 401)
+                s = json.loads(self.body(2048))
+                if s.get("id"):
+                    try:
+                        catalog.youtube.set_app(str(s["id"]).strip(), str(s.get("secret", "")).strip())
+                    except ValueError:
+                        return self.reply({"error": "Client ID cần kết thúc bằng .apps.googleusercontent.com, Client Secret không được trống"}, 400)
+                elif s.get("logout"):
+                    catalog.youtube.logout()
+                self.reply(catalog.youtube.report() if s.get("logout") else catalog.youtube.begin())
             elif path == "/login":
                 if guard.blocked(ip):
                     return self.reply({"error": "Sai mã nhiều lần, thử lại sau 10 phút"}, 429)
@@ -413,6 +425,16 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/yt/search":
             s = q.get("q", "")
             return self.items(catalog.cache.get(("yt", s), 1800, lambda: media.yt_search(s)), f"Tìm YouTube: {s}")
+        if path in ("/yt/account", "/yt/login", "/yt/logout"):
+            if path == "/yt/logout":
+                catalog.yt_logout()
+            r = catalog.yt_account()
+            return self.reply(catalog.youtube.begin() if path == "/yt/login" and r["state"] == "none" else r)
+        if path in ("/yt/likes", "/yt/subs", "/yt/playlists", "/yt/playlist"):
+            what = path[4:]
+            if what == "playlist" and not (2 <= len(vid) <= 64 and vid.isascii() and vid.replace("-", "").replace("_", "").isalnum()):
+                return self.reply({"error": "Mã playlist không đúng"}, 400)
+            return self.items(catalog.yt_mine(what, vid if what == "playlist" else ""), "YouTube " + {"likes": "đã thích", "subs": "kênh đăng ký", "playlists": "playlist", "playlist": "mở playlist"}[what])
         if path in ("/yt/audio", "/yt/video"):
             if not youtube_id(vid):
                 return self.reply({"error": "Mã video không đúng"}, 400)

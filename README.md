@@ -32,7 +32,8 @@ Trang theo dõi không mở ra Internet. Muốn xem từ xa, cài Tailscale trê
 Máy có mục **Dành cho bạn** cho SoundCloud và YouTube (firmware 1.6.0 trở lên).
 
 - Không cần tài khoản: feed lấy từ những bài đã nghe, nhạc đã thích của tên SoundCloud nhập trong Hub, và nhạc đang thịnh hành.
-- Muốn đúng feed của tài khoản: đăng nhập YouTube hoặc SoundCloud trên trình duyệt máy tính, xuất tệp `cookies.txt` (định dạng Netscape, bằng tiện ích trình duyệt mà bạn tin tưởng), rồi chọn tệp đó trong trang theo dõi, mục **Tài khoản cho bảng feed**.
+- **Đăng nhập YouTube** (firmware 1.7.0 trở lên): mở trang theo dõi, mục Đăng nhập YouTube, tạo mã ứng dụng Google miễn phí một lần theo hướng dẫn ở đó. Sau đó bấm Đăng nhập ngay trên máy hoặc trên trang, rồi nhập mã ở google.com/device. Có Kênh đăng ký, Đã thích, Playlist của tôi, và feed trộn từ kênh đăng ký với nhạc giống bài đã thích. Google không cho ứng dụng ngoài lấy đúng trang chủ YouTube.
+- Muốn đúng trang chủ YouTube hoặc feed SoundCloud: đăng nhập trên trình duyệt máy tính, xuất tệp `cookies.txt` (định dạng Netscape, bằng tiện ích trình duyệt mà bạn tin tưởng), rồi chọn tệp đó trong trang theo dõi, mục **Tài khoản bằng cookies.txt**.
 
 Tệp này có quyền như đăng nhập, đừng gửi cho ai. Server chỉ giữ phần của YouTube và SoundCloud, và chỉ dùng để lấy feed cùng danh sách của bạn, không dùng khi phát. YouTube có thể khóa tài khoản dùng kiểu này, nên dùng tài khoản phụ. Xuất trong cửa sổ ẩn danh rồi đóng cửa sổ đó thì tệp dùng được lâu hơn.
 

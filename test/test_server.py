@@ -1,5 +1,6 @@
 """Starts the server and plays the device's part, without the internet: python test/test_server.py"""
-import json, os, subprocess, sys, tempfile, time, urllib.error, urllib.request
+import json, os, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -27,10 +28,46 @@ def ask(path, body=None, headers=None):
         return e.code, json.loads(e.read()), e.headers
 
 
+class FakeGoogle(BaseHTTPRequestHandler):
+    """Google's sign-in and YouTube's lists: approved at the third question."""
+    asked, revoked = 0, False
+
+    def log_message(self, *a): pass
+
+    def answer(self, j, code=200):
+        b = json.dumps(j).encode()
+        self.send_response(code); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+
+    def do_POST(self):
+        f = dict(urllib.parse.parse_qsl(self.rfile.read(int(self.headers["Content-Length"])).decode()))
+        if self.path == "/device/code":
+            return self.answer({"device_code": "dev", "user_code": "ABCD-EFGH", "verification_url": "https://www.google.com/device", "expires_in": 60, "interval": 1})
+        if self.path == "/revoke":
+            FakeGoogle.revoked = True
+            return self.answer({})
+        if f.get("refresh_token"):
+            return self.answer({"access_token": "at", "expires_in": 3600})
+        FakeGoogle.asked += 1
+        self.answer({"error": "authorization_pending"}, 428) if FakeGoogle.asked < 3 else self.answer({"access_token": "at", "refresh_token": "google-secret", "expires_in": 3600})
+
+    def do_GET(self):
+        u = urllib.parse.urlsplit(self.path); q = dict(urllib.parse.parse_qsl(u.query))
+        if self.headers["Authorization"] != "Bearer at":
+            return self.answer({}, 401)
+        video = lambda i, day, owner="Kênh": {"snippet": {"title": f"Video {i}", "publishedAt": f"2026-12-{day:02}T00:00:00Z", "resourceId": {"videoId": f"video{i:06}"}, **({"videoOwnerChannelTitle": owner} if owner else {})}}
+        self.answer({"items": {"/channels": lambda: [{"snippet": {"title": "Kênh của tôi"}}],
+                               "/playlists": lambda: [{"id": "PL123", "snippet": {"title": "Nhạc tối"}, "contentDetails": {"itemCount": 2}}],
+                               "/subscriptions": lambda: [{"snippet": {"resourceId": {"channelId": "UCaaa"}}}, {"snippet": {"resourceId": {"channelId": "UCbbb"}}}],
+                               "/playlistItems": lambda: {"UUaaa": [video(1, 5)], "UUbbb": [video(2, 9)]}.get(q["playlistId"], [video(3, 1), video(4, 1, ""), video(5, 1)]),
+                               "/videos": lambda: [{"id": i, "contentDetails": {"duration": "PT1H2M3S"}} for i in q["id"].split(",")]}[u.path]()})
+
+
+google = ThreadingHTTPServer(("127.0.0.1", PORT + 7), FakeGoogle)
+threading.Thread(target=google.serve_forever, daemon=True).start()
 d = tempfile.TemporaryDirectory()
 (Path(d.name) / "code").write_text(CODE)
 (Path(d.name) / "channels.json").write_text((ROOT / "app/channels.json").read_text("utf-8"), "utf-8")
-p = subprocess.Popen([sys.executable, "-X", "utf8", str(ROOT / "app/server.py")], env={**os.environ, "DATA": d.name, "PORT": str(PORT), "HOST": "127.0.0.1"})
+p = subprocess.Popen([sys.executable, "-X", "utf8", str(ROOT / "app/server.py")], env={**os.environ, "DATA": d.name, "PORT": str(PORT), "HOST": "127.0.0.1", "GOOGLE_OAUTH": f"http://127.0.0.1:{PORT + 7}", "GOOGLE_API": f"http://127.0.0.1:{PORT + 7}"})
 try:
     for _ in range(60):
         try:
@@ -82,6 +119,23 @@ try:
     check("only the needed cookies are kept", "yt-secret" in kept and "bank" not in kept and "secret" not in json.dumps(ask("/status", None, c)[1]))
     check("a file without an account", ask("/accounts", {"cookies": "x"}, c)[0] == 400)
     check("accounts removed", [ask("/accounts", {"remove": k}, c)[0] for k in ("youtube", "soundcloud")] == [200, 200] and not (Path(d.name) / "youtube.txt").exists())
+    check("YouTube asks for the app keys", call(dev, "/yt/login")[1]["state"] == "keys" and call(dev, "/yt/likes")[0] == 502)
+    keys = {"id": "1234567890-abc.apps.googleusercontent.com", "secret": "GOCSPX-abcdefghijk"}
+    check("app keys need a login", ask("/google", keys)[0] == 401 and ask("/google", keys, OUT)[0] == 404)
+    check("wrong app keys", ask("/google", {"id": "abc", "secret": "x"}, c)[0] == 400)
+    check("app keys start the sign-in", ask("/google", keys, c)[1]["code"] == "ABCD-EFGH")
+    r = call(dev, "/yt/login")[1]
+    check("the device shows the same code", (r["state"], r["code"], r["url"]) == ("wait", "ABCD-EFGH", "https://www.google.com/device"), r)
+    for _ in range(20):
+        r = call(dev, "/yt/account")[1]
+        if r["state"] == "ok" and r["name"] != "YouTube": break
+        time.sleep(.5)
+    check("signed in to YouTube", r["name"] == "Kênh của tôi", r)
+    check("liked videos", [(i["id"], i["duration"]) for i in call(dev, "/yt/likes")[1]["items"]] == [("video000003", 3723), ("video000005", 3723)])
+    check("newest videos of the channels", [i["id"] for i in call(dev, "/yt/subs")[1]["items"]] == ["video000002", "video000001"])
+    check("own playlists", call(dev, "/yt/playlists")[1]["items"][0]["list"] and len(call(dev, "/yt/playlist?id=PL123")[1]["items"]) == 2 and call(dev, "/yt/playlist?id=..%2Fa")[0] == 400)
+    check("no secret on the page", "google-secret" not in json.dumps(ask("/status", None, c)[1]) and "GOCSPX" not in json.dumps(ask("/status", None, c)[1]))
+    check("signed out", call(dev, "/yt/logout")[1]["state"] == "none" and "google-secret" not in (Path(d.name) / "google.json").read_text() and FakeGoogle.revoked)
     check("bad ids refused", call(dev, "/yt/audio?id=..")[0] == 400 and call(dev, "/sc/audio?id=a")[0] == 400 and call(dev, "/nothing")[0] == 404)
     for _ in range(12):
         s = ask("/login", {"code": "9999999999"})[0]
