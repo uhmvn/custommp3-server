@@ -17,3 +17,8 @@ jobs:
           shellcheck -s sh install.sh app/run.sh
           sudo mkdir /DATA
           python3 test/test_install.py
+      - name: The command from the README
+        if: github.ref == 'refs/heads/main'
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/uhmvn/custommp3-server/main/install.sh | sudo CM_CODE=0123456789 sh
+          curl -fs http://127.0.0.1:8765/health
