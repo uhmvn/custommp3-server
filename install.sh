@@ -35,6 +35,7 @@ ask_code() {
 
 save_code() {
     mkdir -p "$DIR/data"
+    rm -f "$DIR/data/key"   # a new code also ends what the old one gave out
     (umask 077; printf '%s\n' "$CODE" > "$DIR/data/code")
     chown -R 65534:65534 "$DIR/data"
 }

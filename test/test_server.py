@@ -17,8 +17,8 @@ def check(n, ok, i=""):
         fails.append(n)
 
 
-def ask(path, body=None, **headers):
-    r = urllib.request.Request(f"http://127.0.0.1:{PORT}{path}", None if body is None else json.dumps(body).encode(), {k.replace("_", "-"): v for k, v in headers.items()})
+def ask(path, body=None, headers=None):
+    r = urllib.request.Request(f"http://127.0.0.1:{PORT}{path}", None if body is None else json.dumps(body).encode(), headers or {})
     try:
         with urllib.request.urlopen(r, timeout=20) as f:
             b = f.read()
@@ -38,25 +38,43 @@ try:
             break
         except OSError:
             time.sleep(.5)
-    k = {"X_Bridge_Key": KEY.hex()}
     check("health", h[1]["name"] == "custommp3-server" and h[1]["device"] is False)
     n = os.urandom(16)
     check("found with the code", link.find(KEY, n, "127.0.0.1") == ("127.0.0.1", PORT))
     check("silent with another code", link.find(link.derive("1111111111"), n, "127.0.0.1", 1) is None)
     check("page", b"Server CustomMP3" in ask("/")[1])
     check("status needs a login", ask("/status")[0] == 401)
-    check("device needs the key", ask("/device", {}, X_Bridge_Key="x")[0] == 403)
-    check("device state", ask("/device", {"name": "Máy thử", "version": "1.5.0", "rssi": -50, "now": {"kind": "youtube", "title": "Bài thử", "artist": "Ca sĩ", "paused": False}}, **k)[1].get("ok"))
+    check("device needs a login", ask("/device", {})[0] == 401 and ask("/tv/list")[0] == 401)
+    OUT = {"X-Forwarded-For": "203.0.113.9"}
+    send = lambda p, b, h: ask(p, b, h)[:2]
+    away = lambda p, b, h: ask(p, b, {**h, **OUT})[:2]
+    dev = link.Client(send, KEY)
+    nonce = os.urandom(16)
+    check("login with the code", dev.login(nonce) == 200 and len(dev.long) == 32)
+    check("copied login refused", link.Client(send, KEY).login(nonce) == 403)
+    call = lambda c, p, body=None, extra=None: ask(p, body, {**c.sign("GET" if body is None else "POST", p, b"" if body is None else json.dumps(body).encode()), **(extra or {})})
+    h = dev.sign("GET", "/tv/list")
+    check("a signature works once", ask("/tv/list", None, h)[0] == 200 and ask("/tv/list", None, h)[0] == 401)
+    check("a signature fits one request", ask("/yt/search?q=a", None, dev.sign("GET", "/tv/list"))[0] == 401)
+    check("the code is refused from outside", link.Client(away, KEY).login() == 403)
+    far = link.Client(away, dev.long, "key")
+    check("login from outside with the long key", far.login() == 200 and call(far, "/tv/list", None, OUT)[0] == 200)
+    check("nothing else is shown outside", all(ask(p, None, OUT)[0] == 401 for p in ("/", "/health", "/status")) and ask("/login", {"code": CODE}, OUT)[0] == 404 and ask("/settings", {}, OUT)[0] == 404)
+    check("device state", call(dev, "/device", {"name": "Máy thử", "version": "1.5.0", "rssi": -50, "now": {"kind": "youtube", "title": "Bài thử", "artist": "Ca sĩ", "paused": False}})[1].get("ok"))
     check("device online", ask("/health")[1]["device"] is True)
-    check("bad state refused", ask("/device", [1], **k)[0] == 400)
+    check("bad state refused", call(dev, "/device", [1])[0] == 400)
     check("wrong code", ask("/login", {"code": "9999999999"})[0] == 403)
     s, r, h = ask("/login", {"code": "0123 456 789"})
     check("right code", r.get("ok") and "HttpOnly" in h["Set-Cookie"])
     c = {"Cookie": h["Set-Cookie"].split(";")[0]}
-    r = ask("/status", **c)[1]
-    check("status", r["device"]["name"] == "Máy thử" and r["online"] and r["today"][1] > 100 and CODE not in json.dumps(r) and KEY.hex() not in json.dumps(r))
-    check("TV list", len(ask("/tv/list", **k)[1]["items"]) == 3)
-    check("bad ids refused", ask("/yt/audio?id=..", **k)[0] == 400 and ask("/sc/audio?id=a", **k)[0] == 400 and ask("/nothing", **k)[0] == 404)
+    r = ask("/status", None, c)[1]
+    check("status", r["device"]["name"] == "Máy thử" and r["online"] and r["today"][1] > 100 and CODE not in json.dumps(r) and KEY.hex() not in json.dumps(r) and dev.long.hex() not in json.dumps(r))
+    check("settings need a login", ask("/settings", {"mode": "off"})[0] == 401)
+    check("bad address refused", all(ask("/settings", {"mode": "url", "url": u}, c)[0] == 400 for u in ("ftp://a", "http://a/b", "http://u:p@a", "x")))
+    check("outside address saved", ask("/settings", {"mode": "url", "url": "https://music.example.com/"}, c)[1]["address"] == "https://music.example.com")
+    check("the device must ask again", call(dev, "/tv/list")[0] == 401 and dev.login() == 200 and dev.away == "https://music.example.com")
+    check("TV list", len(call(dev, "/tv/list")[1]["items"]) == 3)
+    check("bad ids refused", call(dev, "/yt/audio?id=..")[0] == 400 and call(dev, "/sc/audio?id=a")[0] == 400 and call(dev, "/nothing")[0] == 404)
     for _ in range(12):
         s = ask("/login", {"code": "9999999999"})[0]
     check("guessing is stopped", s == 429)

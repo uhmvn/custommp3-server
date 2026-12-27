@@ -1,9 +1,11 @@
 """CustomMP3 server: gives the device YouTube, SoundCloud and TV, and shows what the device is doing.
 
-Settings: PORT, DATA (folder with code, channels.json, stats.json), HOST. Needs yt-dlp and imageio-ffmpeg.
+Settings: PORT, DATA (folder with code, key, channels.json, settings.json, stats.json), HOST. Needs yt-dlp and imageio-ffmpeg.
+From outside the home only the device's own requests are answered; the page and the 10 digit code work at home and over Tailscale.
 """
 import collections
 import hmac
+import ipaddress
 import itertools
 import json
 import os
@@ -13,6 +15,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -26,7 +29,9 @@ HOST = os.environ.get("HOST", "0.0.0.0")
 DATA = Path(os.environ.get("DATA", "/data"))
 PAGE = (Path(__file__).parent / "page.html").read_bytes()
 SESSION = 30 * 86400
-KEY = b""
+KEY = b""  # made from the code
+TAILSCALE = ipaddress.ip_network("100.64.0.0/10")
+logins = None
 slots = threading.BoundedSemaphore(3)  # conversions running at once
 
 
@@ -38,6 +43,7 @@ class Monitor:
         self.started = time.time()
         self.device = {}      # what the device last said about itself
         self.ip = ""
+        self.outside = False
         self.seen = 0.0
         self.active = {}      # running streams
         self.ids = itertools.count(1)
@@ -51,7 +57,7 @@ class Monitor:
             pass
 
     def online(self):
-        return time.time() - self.seen < 30
+        return time.time() - self.seen < 150
 
     def count(self, sent=0, got=0):
         m, d = int(time.time() // 60), time.strftime("%Y-%m-%d")
@@ -76,18 +82,19 @@ class Monitor:
             while len(self.titles) > 2000:
                 self.titles.popitem(last=False)
 
-    def heard(self, ip, state):
+    def heard(self, ip, state, outside):
         new = not self.online()
         with self.lock:
-            self.device, self.ip, self.seen = state, ip, time.time()
+            new = new or outside != self.outside
+            self.device, self.ip, self.seen, self.outside = state, ip, time.time(), outside
         if new:
-            self.event(f"{state.get('name') or 'CustomMP3'} đã kết nối từ {ip}")
+            self.event(f"{state.get('name') or 'CustomMP3'} đã kết nối từ {'ngoài nhà, ' if outside else ''}{ip}")
 
     def report(self):
         with self.lock:
             now = time.time()
             return {"now": now, "started": self.started, "version": VERSION, "ytdlp": yt_dlp.version.__version__,
-                    "device": self.device, "ip": self.ip, "seen": self.seen, "online": now - self.seen < 30,
+                    "device": self.device, "ip": self.ip, "seen": self.seen, "online": now - self.seen < 150, "outside": self.outside, "away": away.report(),
                     "active": [{k: v for k, v in a.items()} for a in self.active.values()], "events": list(self.events),
                     "minutes": list(self.minutes), "today": self.days.get(time.strftime("%Y-%m-%d"), [0, 0]),
                     "total": [sum(d[0] for d in self.days.values()), sum(d[1] for d in self.days.values())]}
@@ -98,6 +105,7 @@ class Monitor:
         while True:
             time.sleep(20)
             on = self.online()
+            away.refresh()
             if was and not on:
                 self.event("Mất kết nối với máy", False)
             was = on
@@ -113,6 +121,54 @@ class Monitor:
             if os.environ.get("DAILY_RESTART", "1") == "1" and idle and not playing and time.time() - self.started > 86400:
                 print("daily restart", flush=True)
                 os._exit(0)
+
+
+class Away:
+    """The address that the device uses outside the home. Off until the owner chooses a way on the page."""
+
+    def __init__(self):
+        self.mode, self.url, self.port, self.ip, self.asked = "off", "", PORT, "", 0.0
+        try:
+            s = json.loads((DATA / "settings.json").read_text("utf-8"))
+            self.mode, self.url, self.port = s["mode"], s["url"], s["port"]
+        except (OSError, ValueError, KeyError):
+            pass
+
+    def address(self):
+        if self.mode == "url":
+            return self.url
+        return f"http://{self.ip}:{self.port}" if self.mode == "forward" and self.ip else ""
+
+    def report(self):
+        return {"mode": self.mode, "url": self.url, "port": self.port, "inside": PORT, "address": self.address()}
+
+    def set(self, mode, url, port):
+        url, port = url.strip().rstrip("/"), int(port)
+        if mode not in ("off", "forward", "url") or not 0 < port < 65536:
+            raise ValueError("bad settings")
+        if mode == "url":
+            u = urllib.parse.urlsplit(url)
+            if u.scheme not in ("http", "https") or not u.hostname or u.path or u.query or u.fragment or "@" in u.netloc or len(url) > 200 or not url.isascii():
+                raise ValueError("bad address")
+        self.mode, self.url, self.port, self.asked = mode, url, port, 0
+        (DATA / "settings.json").write_text(json.dumps({"mode": mode, "url": url, "port": port}), "utf-8")
+        logins.forget()
+        self.refresh()
+
+    def refresh(self):
+        """Port forwarding needs the home's public address, and providers change it."""
+        if self.mode != "forward" or time.time() - self.asked < 600:
+            return
+        self.asked = time.time()
+        try:
+            with urllib.request.urlopen("https://api.ipify.org", timeout=8) as f:
+                ip = str(ipaddress.IPv4Address(f.read(64).decode().strip()))
+        except (OSError, ValueError) as e:
+            print("public address:", e, flush=True)
+            return
+        if ip != self.ip:
+            self.ip = ip
+            logins.forget()
 
 
 class Guard:
@@ -135,13 +191,13 @@ class Guard:
             self.wrong.setdefault(ip, []).append(time.time())
 
 
-monitor, guard, sessions = None, Guard(), {}
+monitor, away, guard, sessions = None, None, Guard(), {}
 
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "CustomMP3"
     sys_version = ""
-    timeout = 60
+    timeout = 20
 
     def log_message(self, fmt, *args):
         pass
@@ -172,15 +228,22 @@ class Handler(BaseHTTPRequestHandler):
                 return True
         return False
 
-    def device_ok(self):
-        """Only the device knows the key. Answers by itself when it is wrong."""
-        ip = self.client_address[0]
-        if guard.blocked(ip):
-            self.reply({"error": "Sai mã nhiều lần, thử lại sau 10 phút"}, 429)
-            return False
-        if not hmac.compare_digest(self.headers.get("X-Bridge-Key", "").encode(), KEY.hex().encode()):
-            guard.note(ip)
-            self.reply({"error": "Sai khóa"}, 403)
+    def where(self):
+        """(address, from outside the home). Behind a proxy such as Tailscale Funnel the real address is in a header."""
+        ip = ipaddress.ip_address(self.client_address[0])
+        proxied = any(self.headers.get(h) for h in ("X-Forwarded-For", "Forwarded", "X-Real-IP", "CF-Connecting-IP", "Tailscale-Funnel-Request"))
+        if ip in TAILSCALE:  # the same range is used by internet providers, so it must also arrive at a Tailscale address
+            home = ipaddress.ip_address(self.connection.getsockname()[0]) in TAILSCALE
+        else:
+            home = ip.is_private
+        if proxied and home:
+            return (self.headers.get("X-Forwarded-For") or str(ip)).split(",")[-1].strip()[:45], True
+        return str(ip), not home or os.environ.get("BEHIND_PROXY") == "1"
+
+    def device_ok(self, body=b""):
+        """Only a device that has logged in can sign its requests. Answers by itself when the signature is wrong."""
+        if not logins.check(self.headers.get("X-CM", ""), self.command, self.path, body):
+            self.reply({"error": "Cần đăng nhập lại"}, 401)
             return False
         self.from_device = True
         monitor.count(got=len(self.requestline) + len(bytes(self.headers)) + int(self.headers.get("Content-Length") or 0))
@@ -211,6 +274,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", mime)
             self.send_header("Connection", "close")
             self.end_headers()
+            self.connection.settimeout(900)  # a paused device reads nothing for a while
             while first:
                 self.wfile.write(first)
                 run["bytes"] += len(first)
@@ -235,15 +299,33 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection, self.from_device = True, False
         path = urllib.parse.urlsplit(self.path).path
         try:
-            if path == "/device":
-                if self.device_ok():
-                    state = json.loads(self.body(8192))
+            ip, outside = self.where()
+            if path == "/hello":
+                if guard.blocked(ip):
+                    return self.reply({"error": "Sai mã nhiều lần, thử lại sau 10 phút"}, 429)
+                r = logins.hello(json.loads(self.body(512)), away.address(), outside)
+                if not r:
+                    guard.note(ip)
+                    return self.reply({"error": "Mã không đúng"}, 403)
+                monitor.event(f"Máy đăng nhập từ {'ngoài nhà, ' if outside else ''}{ip}")
+                self.reply(r)
+            elif path == "/device":
+                body = self.body(8192)
+                if self.device_ok(body):
+                    state = json.loads(body)
                     if not isinstance(state, dict):
                         raise ValueError("not an object")
-                    monitor.heard(self.client_address[0], state)
+                    monitor.heard(ip, state, outside)
                     self.reply({"ok": True, "version": VERSION})
+            elif outside:
+                self.reply({"error": "Không có địa chỉ này"}, 404)
+            elif path == "/settings":
+                if not self.signed_in():
+                    return self.reply({"error": "Chưa đăng nhập"}, 401)
+                s = json.loads(self.body(1024))
+                away.set(str(s.get("mode")), str(s.get("url", "")), s.get("port") or PORT)
+                self.reply(away.report())
             elif path == "/login":
-                ip = self.client_address[0]
                 if guard.blocked(ip):
                     return self.reply({"error": "Sai mã nhiều lần, thử lại sau 10 phút"}, 429)
                 code = "".join(c for c in str(json.loads(self.body(256)).get("code", "")) if c in "0123456789")
@@ -257,7 +339,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply({"ok": True}, headers=[("Set-Cookie", f"cm={token}; Max-Age={SESSION}; HttpOnly; SameSite=Strict; Path=/")])
             else:
                 self.reply({"error": "Không có địa chỉ này"}, 404)
-        except (ValueError, AttributeError):
+        except (ValueError, AttributeError, TypeError):
             self.reply({"error": "Dữ liệu không đúng"}, 400)
         except OSError:
             pass
@@ -267,6 +349,10 @@ class Handler(BaseHTTPRequestHandler):
         u = urllib.parse.urlsplit(self.path)
         q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
         try:
+            if self.where()[1]:
+                if self.device_ok():
+                    self.device_get(u.path, q)
+                return
             if u.path == "/":
                 return self.reply(PAGE, mime="text/html; charset=utf-8", headers=[("Content-Security-Policy", "default-src 'self' 'unsafe-inline'; frame-ancestors 'none'")])
             if u.path == "/health":
@@ -324,15 +410,54 @@ class Handler(BaseHTTPRequestHandler):
         self.reply({"error": "Không có địa chỉ này"}, 404)
 
 
+class Server(ThreadingHTTPServer):
+    room = threading.BoundedSemaphore(48)  # connections at once
+
+    def process_request(self, request, client_address):
+        if not self.room.acquire(blocking=False):
+            return self.shutdown_request(request)
+        try:
+            super().process_request(request, client_address)
+        except RuntimeError:
+            self.room.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.room.release()
+
+    def handle_error(self, request, client_address):
+        print("connection:", client_address[0], repr(sys.exc_info()[1])[:120], flush=True)
+
+
+def long_key():
+    f = DATA / "key"
+    try:
+        k = bytes.fromhex(f.read_text().strip())
+        if len(k) == 32:
+            return k
+    except (OSError, ValueError):
+        pass
+    k = secrets.token_bytes(32)
+    f.touch(0o600)
+    f.write_text(k.hex())
+    return k
+
+
 def main():
-    global KEY, monitor
+    global KEY, monitor, away, logins
     code = (DATA / "code").read_text("utf-8").strip()
     if len(code) != 10 or not code.isascii() or not code.isdigit():
         sys.exit("The code must have 10 digits")
     KEY = link.derive(code)
+    logins = link.Logins(KEY, long_key())
+    away = Away()
     monitor = Monitor()
-    server = ThreadingHTTPServer((HOST, PORT), Handler)
-    threading.Thread(target=link.serve, args=(KEY, PORT, HOST), daemon=True).start()
+    server = Server((HOST, PORT), Handler)
+    if os.environ.get("FIND", "1") == "1":
+        threading.Thread(target=link.serve, args=(KEY, PORT, HOST), daemon=True).start()
     threading.Thread(target=monitor.keep, daemon=True).start()
     print(f"CustomMP3 server {VERSION} on port {PORT}, yt-dlp {yt_dlp.version.__version__}", flush=True)
     server.serve_forever()

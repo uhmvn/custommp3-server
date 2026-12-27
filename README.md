@@ -15,6 +15,18 @@ curl -fsSL https://raw.githubusercontent.com/uhmvn/custommp3-server/main/install
 
 Máy và server dùng chung mạng trong nhà sẽ tự tìm thấy nhau. Trang theo dõi nằm ở `http://địa-chỉ-server:8765`, đăng nhập bằng mã đó.
 
+## Dùng ngoài nhà
+
+Ghép máy với server ở nhà một lần trước. Sau đó mở trang theo dõi, mục **Dùng ngoài nhà**, chọn một cách. Máy tự nhận địa chỉ ở lần kết nối kế tiếp. Khi có Wi-Fi, máy tìm server trong nhà trước, không thấy thì gọi địa chỉ ngoài.
+
+| Cách | Cần làm | Lưu ý |
+| --- | --- | --- |
+| Tailscale Funnel | Cài và đăng nhập Tailscale trên server, chạy `sudo tailscale funnel --bg 8765`, chép địa chỉ `https://...ts.net` vào ô Địa chỉ riêng | Có mã hóa, không cần đụng tới router. Máy không cần cài Tailscale. Tailscale có giới hạn tốc độ |
+| Port forwarding | Trên router, chuyển một cổng TCP tới server, cổng 8765. Chọn Mở cổng trên router và nhập cổng ngoài | Không dùng được khi nhà mạng cấp IP dùng chung (CGNAT): IP WAN trên router khác IP trên trang theo dõi. IP nhà đổi lúc máy đang ở ngoài thì phải về nhà nối lại, nên dùng tên miền DDNS với cách Địa chỉ riêng |
+| Tên miền, DDNS, proxy của bạn | Nhập `https://ten-mien` hoặc `http://ten-mien:cong` | Proxy phải gửi header `X-Forwarded-For` |
+
+Trang theo dõi không mở ra Internet. Muốn xem từ xa, cài Tailscale trên điện thoại rồi mở địa chỉ Tailscale của server.
+
 ## Các lệnh khác
 
 Thêm phần này vào sau chữ `sh` của lệnh cài:
@@ -31,8 +43,11 @@ Nếu cổng 8765 đã có chương trình khác dùng, thay `sudo sh` bằng `s
 ## Dữ liệu và bảo mật
 
 - Mọi thứ nằm trong `/DATA/AppData/custommp3-server` (máy Linux khác: `/opt/custommp3-server`). Danh sách kênh TV ở `data/channels.json`.
-- Mã 10 số là khóa chung của máy và server. Ai không có mã thì không dùng được server và không xem được trang theo dõi. Nhập sai 10 lần trong 10 phút thì phải chờ.
-- Server dùng HTTP thường, chỉ dành cho mạng trong nhà. Đừng mở cổng 8765 ra Internet.
+- Mã 10 số chỉ dùng được trong mạng nhà hoặc qua Tailscale. Nhập sai 10 lần trong 10 phút thì phải chờ. Ai cũng tải được chương trình này, nhưng không có mã thì không dùng được server của bạn.
+- Sau khi có mạng, máy gửi một gói đăng nhập duy nhất. Lần đầu ở nhà, máy dùng mã 10 số và nhận một khóa dài 32 byte. Từ ngoài nhà, server chỉ nhận khóa dài này. Mỗi yêu cầu sau đó chỉ kèm một chữ ký ngắn, dùng được một lần. Mã và khóa không được gửi đi ở dạng đọc được.
+- Từ Internet, server chỉ trả lời máy đã đăng nhập, mọi thứ khác bị từ chối.
+- Với port forwarding, nội dung nhạc và tên bài đang tìm đi qua HTTP không mã hóa. Tailscale Funnel hoặc tên miền có HTTPS thì được mã hóa.
+- Khi chọn Mở cổng trên router, server hỏi địa chỉ mạng của nhà ở api.ipify.org mười phút một lần.
 - YouTube hay thay đổi, nên yt-dlp được tải bản mới mỗi lần server khởi động, và server tự khởi động lại mỗi ngày một lần lúc máy không phát.
 - Chỉ mở được nội dung công khai. Hãy tôn trọng bản quyền và điều khoản của YouTube, SoundCloud.
 

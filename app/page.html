@@ -22,7 +22,7 @@ li time{flex:none;width:4.6em;color:var(--dim);font-variant-numeric:tabular-nums
 .none{color:var(--dim)}
 form{max-width:360px}label{display:block;margin-bottom:6px}
 input,button{font:inherit;width:100%;min-height:48px;padding:8px 14px;border-radius:8px;border:1px solid var(--dim);background:var(--bg);color:inherit}
-input{font-size:22px;letter-spacing:.08em}button{margin-top:12px;border:0;background:#10223a;color:#fff;font-weight:600;cursor:pointer}
+select{font:inherit;width:100%;min-height:48px;padding:8px;border-radius:8px;border:1px solid var(--dim);background:var(--bg);color:inherit}#code{font-size:22px;letter-spacing:.08em}#away{max-width:560px}#away div{margin-top:12px}#away p{margin-top:8px}code{overflow-wrap:anywhere}button{margin-top:12px;border:0;background:#10223a;color:#fff;font-weight:600;cursor:pointer}
 :focus-visible{outline:3px solid var(--fill);outline-offset:2px}
 footer{color:var(--dim);font-size:14px;margin-top:32px}
 [hidden]{display:none!important}
@@ -44,6 +44,15 @@ footer{color:var(--dim);font-size:14px;margin-top:32px}
     <h2>Dữ liệu gửi tới máy trong 60 phút</h2>
     <div id="bars" role="img"></div><p class="ends"><span>60 phút trước</span><span id="peak"></span><span>Bây giờ</span></p>
     <h2>Hoạt động gần đây</h2><ul id="events"></ul>
+    <h2>Dùng ngoài nhà</h2>
+    <form id="away">
+      <label for="mode">Cách máy gọi về server khi không ở nhà</label>
+      <select id="mode"><option value="off">Tắt, chỉ dùng trong nhà</option><option value="forward">Mở cổng trên router (port forwarding)</option><option value="url">Địa chỉ riêng (Tailscale Funnel, tên miền)</option></select>
+      <div id="m-forward"><label for="port">Cổng ngoài trên router</label><input id="port" type="number" min="1" max="65535"><p>Trên router, chuyển cổng này (TCP) tới server này, cổng <b id="inside"></b>.</p></div>
+      <div id="m-url"><label for="url">Địa chỉ</label><input id="url" type="url" placeholder="https://ten-may.ten-mang.ts.net"><p>Với Tailscale, chạy trên server: <code id="funnel"></code></p></div>
+      <button>Lưu</button>
+      <p id="saved" role="status"></p>
+    </form>
     <footer id="foot"></footer>
   </div>
 </main>
@@ -52,14 +61,22 @@ const $=i=>document.getElementById(i),el=(t,x,c)=>{const e=document.createElemen
 const size=n=>n<1e3?n+' B':n<1e6?(n/1e3).toFixed(0)+' KB':n<1e9?(n/1e6).toFixed(1)+' MB':(n/1e9).toFixed(2)+' GB';
 const clock=t=>new Date(t*1e3).toLocaleTimeString('vi',{hour:'2-digit',minute:'2-digit'});
 const kinds={music:'thẻ nhớ',youtube:'YouTube',soundcloud:'SoundCloud',video:'video',radio:'radio',tv:'TV',nes:'trò chơi'},out={speaker:'Loa của máy',jack:'Jack 3,5 mm',bluetooth:'Bluetooth'};
-let timer=0;
+let timer=0,filled=false;
+function modes(){for(const m of ['forward','url'])$('m-'+m).hidden=$('mode').value!=m}
+function fill(a){$('mode').value=a.mode;$('port').value=a.port;$('url').value=a.url;$('inside').textContent=a.inside;$('funnel').textContent='sudo tailscale funnel --bg '+a.inside;$('saved').textContent=a.address?'Khi ở ngoài, máy sẽ gọi '+a.address:'';modes()}
+$('mode').onchange=modes;
+$('away').onsubmit=async e=>{e.preventDefault();$('saved').textContent='Đang lưu';
+  try{const r=await fetch('settings',{method:'POST',body:JSON.stringify({mode:$('mode').value,url:$('url').value,port:+$('port').value})}),j=await r.json();
+    if(!r.ok){$('saved').textContent=j.error=='Dữ liệu không đúng'?'Địa chỉ cần dạng https://ten-mien hoặc http://ten-mien:cong':j.error;return}
+    fill(j);if(j.mode!='off')$('saved').textContent=j.address?'Đã lưu. Khi ở ngoài, máy sẽ gọi '+j.address:'Đã lưu, chưa biết địa chỉ mạng của nhà';else $('saved').textContent='Đã tắt'}
+  catch{$('saved').textContent='Không gọi được server'}};
 function show(on){$('login').hidden=on;$('data').hidden=$('facts').hidden=!on}
 function draw(s){
   const d=s.device,n=d.now||{};
   $('title').textContent=s.online?(n.title?(n.paused?'Đang dừng: ':'Đang phát: ')+n.title:(d.name||'CustomMP3')+' đang rảnh'):s.seen?'Mất kết nối với máy':'Đang chờ máy kết nối';
-  $('sub').textContent=s.online?[n.artist,n.title&&'từ '+(kinds[n.kind]||n.kind)].filter(Boolean).join(', ')||'Máy đã kết nối.':s.seen?'Lần cuối thấy máy lúc '+clock(s.seen)+'. Máy sẽ tự nối lại khi có Wi-Fi.':'Bật máy, dùng chung mạng Wi-Fi với server này. Máy sẽ tự tìm.';
+  $('sub').textContent=s.online?[n.artist,n.title&&'từ '+(kinds[n.kind]||n.kind)].filter(Boolean).join(', ')||'Máy đã kết nối'+(s.outside?' từ ngoài nhà.':'.'):s.seen?'Lần cuối thấy máy lúc '+clock(s.seen)+'. Máy sẽ tự nối lại khi có Wi-Fi.':'Bật máy, dùng chung mạng Wi-Fi với server này. Máy sẽ tự tìm.';
   const f=[['Gửi tới máy hôm nay',size(s.today[0])],['Nhận từ máy hôm nay',size(s.today[1])]];
-  if(s.seen)f.push(['Địa chỉ máy',s.ip],['Sóng Wi-Fi',s.online&&d.rssi?d.rssi+' dBm':'-'],['Âm thanh ra',d.bt_speaker||out[d.route]||'-'],['Firmware',d.version||'-']);
+  if(s.seen)f.push(['Địa chỉ máy',s.ip+(s.outside?' (ngoài nhà)':'')],['Sóng Wi-Fi',s.online&&d.rssi?d.rssi+' dBm':'-'],['Âm thanh ra',d.bt_speaker||out[d.route]||'-'],['Firmware',d.version||'-']);
   $('facts').replaceChildren(...f.map(([a,b])=>{const x=el('div','');x.append(el('dt',a),el('dd',b));return x}));
   $('active').replaceChildren(...s.active.map(a=>{const l=el('li','');l.append(el('time',clock(a.since)),el('span',a.what+': '+a.title),el('b',size(a.bytes)));return l}));
   if(!s.active.length)$('active').append(el('li','Không có gì đang truyền.','none'));
@@ -75,7 +92,7 @@ async function load(){
   try{
     const r=await fetch('status');
     if(r.status==401){show(false);return}
-    draw(await r.json());show(true);
+    const s=await r.json();draw(s);if(!filled){fill(s.away);filled=true}show(true);
   }catch{$('sub').textContent='Không gọi được server, đang thử lại.'}
   timer=setTimeout(load,document.hidden?15000:2000);
 }
