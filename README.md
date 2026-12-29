@@ -37,6 +37,15 @@ Máy có mục **Dành cho bạn** cho SoundCloud và YouTube (firmware 1.6.0 tr
 
 Tệp này có quyền như đăng nhập, đừng gửi cho ai. Server chỉ giữ phần của YouTube và SoundCloud, và chỉ dùng để lấy feed cùng danh sách của bạn, không dùng khi phát. YouTube có thể khóa tài khoản dùng kiểu này, nên dùng tài khoản phụ. Xuất trong cửa sổ ẩn danh rồi đóng cửa sổ đó thì tệp dùng được lâu hơn.
 
+## Trình duyệt
+
+Máy có app **Trình duyệt** (firmware 1.8.0 trở lên). Trang web chạy trong một Chrome trên server này (container `custommp3-browser`, tối đa 1 GB RAM), máy nhận hình của trang và gửi lại chỗ bạn chạm.
+
+- Link mặc định đặt trên máy, mục danh sách trong app Trình duyệt, hoặc trong Hub, Cài đặt.
+- Hình cập nhật vài giây một lần, không có tiếng và không xem được video. Muốn nghe hoặc xem YouTube, dùng app YouTube của máy.
+- Đăng nhập trên trang web được giữ lại trong thư mục `browser`. Chữ và mật khẩu gõ trên máy đi qua mạng nhà không mã hóa, nên đừng đăng nhập ngân hàng hay email chính ở đây.
+- Nếu cổng 9322 đã có chương trình khác dùng, thêm `CM_WEB_PORT=9333` trước chữ `sh`.
+
 ## Các lệnh khác
 
 Thêm phần này vào sau chữ `sh` của lệnh cài:

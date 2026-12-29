@@ -67,7 +67,7 @@ threading.Thread(target=google.serve_forever, daemon=True).start()
 d = tempfile.TemporaryDirectory()
 (Path(d.name) / "code").write_text(CODE)
 (Path(d.name) / "channels.json").write_text((ROOT / "app/channels.json").read_text("utf-8"), "utf-8")
-p = subprocess.Popen([sys.executable, "-X", "utf8", str(ROOT / "app/server.py")], env={**os.environ, "DATA": d.name, "PORT": str(PORT), "HOST": "127.0.0.1", "GOOGLE_OAUTH": f"http://127.0.0.1:{PORT + 7}", "GOOGLE_API": f"http://127.0.0.1:{PORT + 7}"})
+p = subprocess.Popen([sys.executable, "-X", "utf8", str(ROOT / "app/server.py")], env={**os.environ, "DATA": d.name, "PORT": str(PORT), "HOST": "127.0.0.1", "BROWSER": "http://127.0.0.1:9", "GOOGLE_OAUTH": f"http://127.0.0.1:{PORT + 7}", "GOOGLE_API": f"http://127.0.0.1:{PORT + 7}"})
 try:
     for _ in range(60):
         try:
@@ -136,6 +136,7 @@ try:
     check("own playlists", call(dev, "/yt/playlists")[1]["items"][0]["list"] and len(call(dev, "/yt/playlist?id=PL123")[1]["items"]) == 2 and call(dev, "/yt/playlist?id=..%2Fa")[0] == 400)
     check("no secret on the page", "google-secret" not in json.dumps(ask("/status", None, c)[1]) and "GOCSPX" not in json.dumps(ask("/status", None, c)[1]))
     check("signed out", call(dev, "/yt/logout")[1]["state"] == "none" and "google-secret" not in (Path(d.name) / "google.json").read_text() and FakeGoogle.revoked)
+    check("no browser is said plainly", "trình duyệt" in call(dev, "/web?do=open&u=example.com")[1]["error"])
     check("bad ids refused", call(dev, "/yt/audio?id=..")[0] == 400 and call(dev, "/sc/audio?id=a")[0] == 400 and call(dev, "/nothing")[0] == 404)
     for _ in range(12):
         s = ask("/login", {"code": "9999999999"})[0]

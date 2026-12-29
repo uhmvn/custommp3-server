@@ -9,6 +9,9 @@ set -eu
 REPO=uhmvn/custommp3-server
 IMAGE=python:3.13-slim
 NAME=custommp3-server
+WEB_IMAGE=chromedp/headless-shell:stable
+WEB=custommp3-browser
+WEB_PORT=${CM_WEB_PORT:-9322}
 PORT=${CM_PORT:-8765}
 if [ -d /DATA ]; then DIR=/DATA/AppData/$NAME; else DIR=/opt/$NAME; fi
 
@@ -40,12 +43,25 @@ save_code() {
     chown -R 65534:65534 "$DIR/data"
 }
 
+# A Chrome without a window, for the browser on the device. Only this machine can reach it.
+start_browser() {
+    docker rm -f $WEB >/dev/null 2>&1 || true
+    docker image inspect $WEB_IMAGE >/dev/null 2>&1 || { say "Chưa tải được trình duyệt, các phần khác vẫn dùng được."; return; }
+    mkdir -p "$DIR/browser"
+    rm -f "$DIR"/browser/Singleton*
+    chown 65534:65534 "$DIR/browser"
+    docker run -d --name $WEB --hostname $WEB --restart unless-stopped -p "127.0.0.1:$WEB_PORT:9222" \
+        --user 65534:65534 --read-only --tmpfs /tmp --shm-size 256m --memory 1g --cap-drop ALL --security-opt no-new-privileges \
+        --log-opt max-size=2m --log-opt max-file=2 -e HOME=/tmp -v "$DIR/browser:/profile" \
+        $WEB_IMAGE --user-data-dir=/profile --mute-audio >/dev/null || { docker rm -f $WEB >/dev/null 2>&1 || true; say "Trình duyệt không chạy được, các phần khác vẫn dùng được."; }
+}
+
 start() {
     docker rm -f $NAME >/dev/null 2>&1 || true
     docker run -d --name $NAME --restart unless-stopped --network host \
         --user 65534:65534 --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
         --log-opt max-size=5m --log-opt max-file=2 \
-        -e PORT="$PORT" -e HOME=/data -v "$DIR/app:/app:ro" -v "$DIR/data:/data" \
+        -e PORT="$PORT" -e BROWSER="http://127.0.0.1:$WEB_PORT" -e HOME=/data -v "$DIR/app:/app:ro" -v "$DIR/data:/data" \
         $IMAGE sh /app/run.sh >/dev/null || die "Docker không chạy được chương trình"
     say "Đang khởi động, lần đầu mất khoảng một phút..."
     n=0
@@ -92,12 +108,15 @@ main() {
         fi
         [ -s "$tmp/app/server.py" ] || die "tệp tải về bị thiếu"
         docker pull -q $IMAGE >/dev/null || docker image inspect $IMAGE >/dev/null 2>&1 || die "không tải được $IMAGE"
+        say "Đang tải trình duyệt, lần đầu khoảng 230 MB..."
+        docker pull -q $WEB_IMAGE >/dev/null || true
         mkdir -p "$DIR"
         [ -z "${NEW:-}" ] || save_code
         if [ ! -f "$DIR/data/channels.json" ]; then cp "$tmp/app/channels.json" "$DIR/data/channels.json"; chown 65534:65534 "$DIR/data/channels.json"; fi
         rm -rf "$DIR/app"
         cp -R "$tmp/app" "$DIR/app"
         chmod -R a+rX "$DIR/app"
+        start_browser
         start
         finish ;;
     code)
@@ -107,10 +126,10 @@ main() {
         start
         finish ;;
     status)
-        docker ps -a --filter "name=^$NAME\$" --format '{{.Names}}: {{.Status}}'
+        docker ps -a --filter "name=^$NAME\$" --filter "name=^$WEB\$" --format '{{.Names}}: {{.Status}}'
         docker logs --tail 40 $NAME ;;
     remove)
-        docker rm -f $NAME >/dev/null 2>&1 || true
+        docker rm -f $NAME $WEB >/dev/null 2>&1 || true
         rm -rf "$DIR"
         say "Đã gỡ server." ;;
     *) die "không có lệnh $1" ;;

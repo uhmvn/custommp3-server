@@ -22,9 +22,10 @@ from pathlib import Path
 import catalog
 import link
 import media
+import web
 import yt_dlp
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 PORT = int(os.environ.get("PORT") or 8765)
 HOST = os.environ.get("HOST", "0.0.0.0")
 DATA = Path(os.environ.get("DATA", "/data"))
@@ -415,6 +416,14 @@ class Handler(BaseHTTPRequestHandler):
         vid, t, ahead = q.get("id", ""), max(0, int(q.get("t", 0))), q.get("ahead") == "1"
         if path == "/art":
             return self.picture(q)
+        if path == "/web":
+            r = web.browser.act(q)
+            if q.get("do") == "open":
+                monitor.event("Trình duyệt: " + (r["title"] or r["url"])[:80])
+            return self.reply(r)
+        if path == "/web/shot":
+            b = web.browser.shot(q.get("seen") == "1")
+            return self.reply(b, 200 if b else 204, mime="image/jpeg")
         if path in ("/feed/youtube", "/feed/soundcloud"):
             kind, page = path.rsplit("/", 1)[1], max(0, int(q.get("page", 0)))
             items = catalog.feed(kind, q.get("user", "") if kind == "soundcloud" else "", page, q.get("fresh") == "1" and page == 0)

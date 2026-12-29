@@ -10,13 +10,17 @@ jobs:
       - uses: actions/checkout@v4
       - name: Server
         run: |
-          pip install -q yt-dlp imageio-ffmpeg
+          pip install -q yt-dlp imageio-ffmpeg websocket-client
           python test/test_server.py
       - name: Installer
         run: |
           shellcheck -s sh install.sh app/run.sh
           sudo mkdir /DATA
           python3 test/test_install.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: browser
+          path: test/browser.jpg
       - name: The command from the README
         if: github.ref == 'refs/heads/main'
         run: |
