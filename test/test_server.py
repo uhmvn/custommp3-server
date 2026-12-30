@@ -5,7 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "app"))
-import link, songs
+import karaoke, link, songs
 
 CODE, PORT = "0123456789", 18765
 KEY = link.derive(CODE)
@@ -147,6 +147,21 @@ try:
     want = ("Lạc Trôi", "Sơn Tùng M-TP")
     pick = lambda t, d: songs.score(want, 233, {"title": t, "artist": "Sơn Tùng M-TP Official", "duration": d})
     check("the original beats remixes and long mixes", pick("LẠC TRÔI", 234) > max(pick("Lạc Trôi remix", 233), pick("Lạc Trôi 1 hour", 3600), pick("Nơi này có anh", 233)))
+    check("karaoke names", karaoke.names("[KARAOKE] Lạc Trôi - Sơn Tùng M-TP | Tone Nam Dễ Hát") == ["Lạc Trôi", "Sơn Tùng M-TP"], karaoke.names("[KARAOKE] Lạc Trôi - Sơn Tùng M-TP | Tone Nam Dễ Hát"))
+    row = lambda n, a, d: {"trackName": n, "artistName": a, "duration": d, "syncedLyrics": "[00:01.00]a"}
+    rows = [row("Lạc", "Ai Đó", 232), row("Lac Troi", "Son Tung M-TP", 300), row("Lạc Trôi", "Sơn Tùng M-TP", 233), row("Bài Khác", "Sơn Tùng M-TP", 232)]
+    check("karaoke picks by name and length", karaoke.pick(rows, "KARAOKE LẠC TRÔI - Sơn Tùng M-TP", 232) == (rows[2], 1) and karaoke.pick(rows, "Karaoke Nắng Ấm", 232) is None)
+    with tempfile.TemporaryDirectory() as kd:
+        k, karaoke.find = karaoke.Book(Path(kd)), lambda t, s: ([[1000, "một"]], "x", False)
+        k.put([{"id": "a" * 11, "title": "A", "artist": "", "duration": 9}, {"id": "b" * 11, "title": "B", "artist": "", "duration": 9}])
+        for _ in range(50):
+            if all(i["count"] == 1 for i in k.list()): break
+            time.sleep(.1)
+        k.words("a" * 11, "[00:02.00]hai"); k.change("a" * 11, shift=500); k.remove("b" * 11)
+        k = karaoke.Book(Path(kd)); r = k.lyrics("a" * 11, "", 0)
+        check("karaoke list is kept", len(k.items) == 1 and r["lines"] == [[2000, "hai"]] and r["shift"] == 500, r)
+        check("karaoke song added twice", k.put([{"id": "a" * 11, "title": "A", "artist": "", "duration": 9}]) == 0)
+    check("karaoke needs the page's sign-in", ask("/karaoke", {"add": "x"})[0] == 401 and ask("/karaoke")[0] != 200)
     check("lyrics are put in order", songs.lines("[00:12.50]hai\n[ar:x]\n[00:01.00][00:20.00]một") == [[1000, "một"], [12500, "hai"], [20000, "một"]])
     t = songs.tag("Bài", "Ca sĩ", "Đĩa", b"\xff\xd8x")
     check("the tag knows its size", t[:3] == b"ID3" and (t[6] << 21 | t[7] << 14 | t[8] << 7 | t[9]) == len(t) - 10 and b"image/jpeg" in t)

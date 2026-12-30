@@ -37,6 +37,10 @@ Máy có mục **Dành cho bạn** cho SoundCloud và YouTube (firmware 1.6.0 tr
 
 Tệp này có quyền như đăng nhập, đừng gửi cho ai. Server chỉ giữ phần của YouTube và SoundCloud, và chỉ dùng để lấy feed cùng danh sách của bạn, không dùng khi phát. YouTube có thể khóa tài khoản dùng kiểu này, nên dùng tài khoản phụ. Xuất trong cửa sổ ẩn danh rồi đóng cửa sổ đó thì tệp dùng được lâu hơn.
 
+## Karaoke YouTube
+
+Mở trang của server, mục Karaoke YouTube, dán link video karaoke hoặc playlist (tối đa 200 bài). Server tìm lời có giờ trên lrclib.net theo tên và độ dài của bài. Bài không tìm được thì bấm Thêm lời: nhập "tên bài - ca sĩ" để tìm lại, hoặc dán lời dạng `.lrc`. Trên máy, mở YouTube, Karaoke (firmware 2.1.0 trở lên). Danh sách nằm trong tệp `data/karaoke.json`.
+
 ## Tải nhạc và lời bài hát
 
 Mở `http://<địa chỉ server>:8765` trên máy tính hoặc điện thoại ở nhà, đăng nhập bằng mã 10 số, rồi dán link Spotify hoặc SoundCloud vào mục Tải nhạc MP3 về máy này. Mỗi dòng một link: bài hát, playlist, album hoặc trang nghệ sĩ.

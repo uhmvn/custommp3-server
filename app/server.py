@@ -21,13 +21,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import catalog
+import karaoke
 import link
 import media
 import songs
 import web
 import yt_dlp
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 PORT = int(os.environ.get("PORT") or 8765)
 HOST = os.environ.get("HOST", "0.0.0.0")
 DATA = Path(os.environ.get("DATA", "/data"))
@@ -35,7 +36,7 @@ PAGE = (Path(__file__).parent / "page.html").read_bytes()
 SESSION = 30 * 86400
 KEY = b""  # made from the code
 TAILSCALE = ipaddress.ip_network("100.64.0.0/10")
-logins = None
+logins = book = None
 slots = threading.BoundedSemaphore(3)  # conversions running at once
 ahead_slots = threading.BoundedSemaphore(3)  # and those that are saved as files
 pictures = catalog.Cache()
@@ -372,6 +373,22 @@ class Handler(BaseHTTPRequestHandler):
                 elif s.get("logout"):
                     catalog.youtube.logout()
                 self.reply(catalog.youtube.report() if s.get("logout") else catalog.youtube.begin())
+            elif path == "/karaoke":
+                if not self.signed_in():
+                    return self.reply({"error": "Chưa đăng nhập"}, 401)
+                s = json.loads(self.body(128 * 1024))
+                say = ""
+                try:
+                    if s.get("add"):
+                        n, bad = book.add(str(s["add"]))
+                        say = f"Đã thêm {n} bài." + (" Không mở được: " + ", ".join(bad) if bad else "")
+                    elif s.get("remove"):
+                        book.remove(str(s["remove"]))
+                    elif s.get("id"):
+                        book.words(str(s["id"]), str(s.get("words", "")))
+                except ValueError as e:
+                    return self.reply({"error": str(e)}, 400)
+                self.reply({"items": book.list(), "say": say})
             elif path == "/login":
                 if guard.blocked(ip):
                     return self.reply({"error": "Sai mã nhiều lần, thử lại sau 10 phút"}, 429)
@@ -406,7 +423,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"name": "custommp3-server", "version": VERSION, "device": monitor.online()})
             if u.path == "/status":
                 return self.reply(monitor.report() if self.signed_in() else {"error": "Chưa đăng nhập"}, 200 if self.signed_in() else 401)
-            if u.path in ("/link", "/song", "/lyrics", "/art") and self.signed_in():  # the page saves songs as files
+            if u.path in ("/link", "/song", "/lyrics", "/art", "/karaoke") and self.signed_in():  # the page saves songs as files
                 return self.device_get(u.path, q)
             if self.device_ok():
                 self.device_get(u.path, q)
@@ -491,6 +508,23 @@ class Handler(BaseHTTPRequestHandler):
             monitor.remember(r["items"])
             monitor.event(f"Mở link {r['site']}: {r['title']}, {len(r['items'])} bài")
             return self.reply(r)
+        if path == "/karaoke":
+            if self.signed_in():
+                return self.reply({"items": book.list()})
+            say = {-1: "Đang tìm lời", 0: "Chưa có lời"}
+            return self.items([{**i, "title": " - ".join(karaoke.names(i["title"])[:2]) or i["title"], "artist": say.get(i["count"], i["artist"])} for i in book.list()], "Danh sách karaoke")
+        if path == "/karaoke/lyrics":
+            if not youtube_id(vid):
+                return self.reply({"error": "Mã video không đúng"}, 400)
+            return self.reply(book.lyrics(vid, q.get("title", ""), int(q.get("d", 0))))
+        if path == "/karaoke/keep":  # a song found on the device joins the list
+            if not youtube_id(vid):
+                return self.reply({"error": "Mã video không đúng"}, 400)
+            book.put([{"id": vid, "title": q.get("title", "")[:200], "artist": q.get("artist", "")[:100], "duration": int(q.get("d", 0))}])
+            return self.reply({"ok": True})
+        if path == "/karaoke/shift":
+            book.change(vid, shift=max(-60000, min(60000, int(q.get("ms", 0)))))
+            return self.reply({"ok": True})
         if path == "/lyrics":
             return self.reply(songs.lyrics(q.get("title", ""), q.get("artist", ""), int(q.get("d", 0))))
         if path == "/related":
@@ -593,12 +627,13 @@ def long_key():
 
 
 def main():
-    global KEY, monitor, away, logins
+    global KEY, monitor, away, logins, book
     code = (DATA / "code").read_text("utf-8").strip()
     if len(code) != 10 or not code.isascii() or not code.isdigit():
         sys.exit("The code must have 10 digits")
     KEY = link.derive(code)
     catalog.setup(DATA)
+    book = karaoke.Book(DATA)
     logins = link.Logins(KEY, long_key())
     away = Away()
     monitor = Monitor()

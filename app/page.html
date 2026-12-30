@@ -30,6 +30,8 @@ footer{color:var(--dim);font-size:14px;margin-top:32px}
 #get button,#got button{width:auto;padding-inline:20px}#got h3{font-size:18px;margin:24px 0 4px}
 #got li{align-items:center;padding:4px 0}#got label{flex:1;display:flex;align-items:center;gap:12px;margin:0;min-height:48px;cursor:pointer}#got input{width:20px;min-height:20px;height:20px;flex:none;margin:0;accent-color:var(--fill)}
 #got label span{flex:1;overflow-wrap:anywhere}#got small{display:block;color:var(--dim);font-size:14px}#got li button{margin:0;background:none;border:1px solid var(--dim);color:inherit;flex:none}#got li em{flex:none;font-style:normal;font-size:14px;color:var(--dim)}#got li em.bad{color:var(--hot);max-width:14em}
+#kara{max-width:none}#kara>p{color:var(--dim);margin-top:8px}#kara button,#songs button{width:auto;padding-inline:16px;margin:0}#songs li{flex-wrap:wrap;align-items:center}#songs small{display:block;color:var(--dim);font-size:14px}#songs small.bad{color:var(--hot)}#songs button{background:none;border:1px solid var(--dim);color:inherit;flex:none}
+#songs form{flex:1 1 100%;max-width:none}#songs form p{margin:8px 0}
 #go{position:sticky;bottom:0;background:var(--bg);border-top:1px solid var(--line);padding:12px 0;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}#go button{margin:0}#go p{flex:1 1 220px;margin:0}#go progress{flex:1 1 100%;width:100%;height:8px;accent-color:var(--fill)}
 button:disabled{opacity:.5;cursor:default}
 </style>
@@ -59,6 +61,15 @@ button:disabled{opacity:.5;cursor:default}
       <p>Tải nhiều bài thì nhận một tệp ZIP. Giải nén rồi chép vào thư mục music của thẻ nhớ, giữ nguyên thư mục con để máy hiện thành playlist. Tệp .lrc đi kèm là lời bài hát.</p>
       <p>Spotify không cho tải trực tiếp, nên server tìm bài cùng tên và cùng độ dài trên YouTube. Vài bài có thể ra bản khác. Playlist Spotify lấy được 100 bài đầu. Chỉ tải nhạc bạn có quyền dùng.</p>
     </div>
+    <h2>Karaoke YouTube</h2>
+    <form id="kara">
+      <label for="k-links">Link video karaoke hoặc playlist YouTube, mỗi dòng một link</label>
+      <textarea id="k-links" rows="3" spellcheck="false" placeholder="https://www.youtube.com/watch?v=…" required></textarea>
+      <button id="k-add">Thêm vào máy</button>
+      <p id="k-say" role="status"></p>
+      <p>Trên máy, mở YouTube, Karaoke để hát. Máy phát tiếng của video và chỉ hiện lời. Lời có giờ lấy từ lrclib.net theo tên bài.</p>
+    </form>
+    <ul id="songs"></ul>
     <h2>Đang truyền</h2><ul id="active"></ul>
     <h2>Dữ liệu gửi tới máy trong 60 phút</h2>
     <div id="bars" role="img"></div><p class="ends"><span>60 phút trước</span><span id="peak"></span><span>Bây giờ</span></p>
@@ -158,10 +169,38 @@ async function load(){
   try{
     const r=await fetch('status');
     if(r.status==401){show(false);return}
-    const s=await r.json();draw(s);if(!editing&&JSON.stringify(s.google)!=JSON.stringify(gst))google(s.google);if(!filled){fill(s.away);accounts(s.accounts);filled=true}show(true);
+    const s=await r.json();draw(s);if(!editing&&JSON.stringify(s.google)!=JSON.stringify(gst))google(s.google);if(!filled){fill(s.away);accounts(s.accounts);karaoke().catch(()=>{});filled=true}show(true);
   }catch{$('sub').textContent='Không gọi được server, đang thử lại.'}
   timer=setTimeout(load,document.hidden?15000:2000);
 }
+// ---- karaoke
+let kTimer=0,kSeen='';
+async function karaoke(b){
+  clearTimeout(kTimer);
+  const r=await fetch('karaoke',b&&{method:'POST',body:JSON.stringify(b)}),j=await r.json();
+  if(r.status==401){show(false);return}if(!r.ok)throw Error(j.error);
+  if(j.items.some(i=>i.count<0))kTimer=setTimeout(()=>karaoke().catch(()=>{}),3e3);
+  const now=JSON.stringify(j.items);
+  if(now!=kSeen&&(b||!document.querySelector('#songs form'))){  // an open form is not taken away
+    kSeen=now;
+    $('songs').replaceChildren(...j.items.map(i=>{
+      const row=el('li',''),name=el('span',i.title),edit=el('button',i.count>0?'Đổi lời':'Thêm lời'),del=el('button','Xóa');
+      name.append(el('small',i.count<0?'Đang tìm lời':i.count?`${i.count} câu, ${i.source}`+(i.rough?'. Bản này dài ngắn khác bản gốc, lời có thể lệch':''):'Chưa tìm được lời có giờ',i.count&&!i.rough?'':'bad'));
+      edit.type=del.type='button';edit.setAttribute('aria-label',edit.textContent+': '+i.title);del.setAttribute('aria-label','Xóa: '+i.title);
+      del.onclick=()=>{if(confirm('Xóa bài này khỏi danh sách karaoke?'))karaoke({remove:i.id}).catch(e=>$('k-say').textContent=e.message)};
+      edit.onclick=()=>{
+        const old=row.querySelector('form');if(old){old.remove();return}
+        const f=el('form',''),l=el('label','Nhập "tên bài - ca sĩ" để tìm lại, hoặc dán lời dạng [00:12.50]câu hát'),t=el('textarea',''),p=el('p',''),go=el('button','Lưu lời');
+        t.rows=5;t.required=true;t.id='w-'+i.id;l.htmlFor=t.id;p.setAttribute('role','status');
+        f.onsubmit=async e=>{e.preventDefault();p.textContent='Đang tìm';go.disabled=true;try{await karaoke({id:i.id,words:t.value})}catch(x){p.textContent=x.message}go.disabled=false};
+        f.append(l,t,go,p);row.append(f);t.focus();
+      };
+      row.append(name,edit,del);return row}));
+  }
+  return j.say;
+}
+$('kara').onsubmit=async e=>{e.preventDefault();$('k-add').disabled=true;$('k-say').textContent='Đang mở link';
+  try{$('k-say').textContent=await karaoke({add:$('k-links').value});$('k-links').value=''}catch(x){$('k-say').textContent=x.message}$('k-add').disabled=false};
 // ---- songs as files: fetched two at a time, packed into a ZIP here in the browser
 let songs=[],halt=null;
 const safe=s=>(s||'').replace(/[\x00-\x1f\\/:*?"<>|]/g,' ').replace(/\s+/g,' ').replace(/^[ .]+|[ .]+$/g,'').slice(0,100).trim();
