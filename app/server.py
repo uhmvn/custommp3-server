@@ -8,6 +8,7 @@ import hmac
 import ipaddress
 import itertools
 import json
+import re
 import os
 import secrets
 import subprocess
@@ -22,10 +23,11 @@ from pathlib import Path
 import catalog
 import link
 import media
+import songs
 import web
 import yt_dlp
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 PORT = int(os.environ.get("PORT") or 8765)
 HOST = os.environ.get("HOST", "0.0.0.0")
 DATA = Path(os.environ.get("DATA", "/data"))
@@ -35,7 +37,7 @@ KEY = b""  # made from the code
 TAILSCALE = ipaddress.ip_network("100.64.0.0/10")
 logins = None
 slots = threading.BoundedSemaphore(3)  # conversions running at once
-ahead_slots = threading.BoundedSemaphore(1)  # and one that stores the next song
+ahead_slots = threading.BoundedSemaphore(1)  # and one that is saved on the card
 pictures = catalog.Cache()
 
 
@@ -255,15 +257,15 @@ class Handler(BaseHTTPRequestHandler):
         monitor.count(got=len(self.requestline) + len(bytes(self.headers)) + int(self.headers.get("Content-Length") or 0))
         return True
 
-    def stream(self, args, mime, what, vid, ahead=False):
-        """args(fresh) looks the addresses up. ahead: the device stores the next song on its card."""
+    def stream(self, args, mime, what, vid, ahead=False, head=b""):
+        """args(fresh) looks the addresses up. ahead: the device saves the song on its card."""
         title, room = monitor.titles.get(vid) or vid, ahead_slots if ahead else slots
         if not room.acquire(blocking=False):
             if not ahead:
                 monitor.event(f"{what}: {title}, server đang bận", False)
             return self.reply({"error": "Server đang bận"}, 503)
         p, n, began = None, next(monitor.ids), time.time()
-        run = {"id": n, "what": what + (" (tải trước)" if ahead else ""), "title": title, "since": began, "bytes": 0}
+        run = {"id": n, "what": what + (" (tải về)" if ahead else ""), "title": title, "since": began, "bytes": 0}
         with monitor.lock:
             monitor.active[n] = run
         try:
@@ -286,6 +288,7 @@ class Handler(BaseHTTPRequestHandler):
             if chunked:  # so that the device can tell the end of a song from a lost connection
                 self.send_header("Transfer-Encoding", "chunked")
             self.end_headers()
+            first = head + first
             self.connection.settimeout(900)  # a paused device reads nothing for a while
             while first:
                 self.wfile.write(b"%x\r\n%b\r\n" % (len(first), first) if chunked else first)
@@ -307,7 +310,8 @@ class Handler(BaseHTTPRequestHandler):
     def picture(self, q):
         url, w, h = q.get("u", ""), int(q["w"]), int(q["h"])
         host = urllib.parse.urlsplit(url).hostname or ""
-        if not url.startswith("https://") or not host.endswith((".sndcdn.com", ".ytimg.com")) or not (16 <= w <= 480 and 16 <= h <= 480):
+        known = url.startswith("https://") and host.endswith((".sndcdn.com", ".ytimg.com", ".scdn.co", ".spotifycdn.com"))
+        if not (known or re.fullmatch(r"spotify:track:[A-Za-z0-9]+", url)) or not (16 <= w <= 480 and 16 <= h <= 480):
             return self.reply({"error": "Ảnh không đúng"}, 400)
         self.reply(picture(url, w, h), mime="image/jpeg")
 
@@ -479,6 +483,34 @@ class Handler(BaseHTTPRequestHandler):
             if not t and not ahead:
                 catalog.history.add("soundcloud", vid)
             return self.stream(lambda fresh: media.audio_args(media.media(page + vid, "ba/b", fresh)[0], t), "audio/mpeg", "SoundCloud", vid, ahead)
+        if path == "/link":  # the songs behind a Spotify or SoundCloud address
+            r = songs.opened(q.get("u", "").strip())
+            monitor.remember(r["items"])
+            monitor.event(f"Mở link {r['site']}: {r['title']}, {len(r['items'])} bài")
+            return self.reply(r)
+        if path == "/lyrics":
+            return self.reply(songs.lyrics(q.get("title", ""), q.get("artist", ""), int(q.get("d", 0))))
+        if path == "/related":
+            kind = q.get("kind")
+            if kind == "soundcloud" and vid.isascii() and vid.isdigit():
+                return self.items(catalog.related(vid), "Bài tương tự")
+            other = vid if kind == "youtube" and youtube_id(vid) else songs.match(q.get("title", ""), q.get("artist", ""), int(q.get("d", 0)))
+            return self.items([{**i, "kind": "youtube"} for i in catalog.yt_mix(other)[1:]], "Bài tương tự")
+        if path in ("/match/audio", "/song"):
+            title, artist, seconds = q.get("title", ""), q.get("artist", ""), int(q.get("d", 0))
+            kind = q.get("kind", "") if path == "/song" else "match"
+            page, fmt = songs.source(kind, vid, title, artist, seconds)
+            monitor.remember([{"id": vid, "title": title or vid}])
+            if path == "/match/audio":
+                return self.stream(lambda fresh: media.audio_args(media.media(page, fmt, fresh)[0], t), "audio/mpeg", "Nhạc", vid)
+            cover = b""
+            if q.get("art"):
+                try:
+                    cover = picture(q["art"], 300, 300)
+                except Exception as e:  # the song matters more than its picture
+                    print("cover:", str(e)[:120], flush=True)
+            head = songs.tag(title, artist, q.get("album", ""), cover)
+            return self.stream(lambda fresh: songs.file_args(media.media(page, fmt, fresh)[0]), "audio/mpeg", "Tải MP3", vid, True, head)
         if path == "/radio/more":
             return self.items(catalog.more_radio(), "Thêm đài radio")
         if path == "/tv/more":
@@ -507,7 +539,7 @@ def thumbnail(vid):
 def picture(url, w, h):
     """A JPEG of exactly this size, of the plain kind that the device can decode."""
     def make():
-        p = subprocess.run([media.FFMPEG, "-hide_banner", "-loglevel", "error", *media.picture_args(w, h)], input=catalog.fetch(url), stdout=subprocess.PIPE, timeout=15)
+        p = subprocess.run([media.FFMPEG, "-hide_banner", "-loglevel", "error", *media.picture_args(w, h)], input=catalog.fetch(songs.spotify_art(url) if url.startswith("spotify:") else url), stdout=subprocess.PIPE, timeout=15)
         if not p.stdout:
             raise ValueError("no picture")
         return p.stdout

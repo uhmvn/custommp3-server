@@ -37,6 +37,15 @@ Máy có mục **Dành cho bạn** cho SoundCloud và YouTube (firmware 1.6.0 tr
 
 Tệp này có quyền như đăng nhập, đừng gửi cho ai. Server chỉ giữ phần của YouTube và SoundCloud, và chỉ dùng để lấy feed cùng danh sách của bạn, không dùng khi phát. YouTube có thể khóa tài khoản dùng kiểu này, nên dùng tài khoản phụ. Xuất trong cửa sổ ẩn danh rồi đóng cửa sổ đó thì tệp dùng được lâu hơn.
 
+## Tải nhạc và lời bài hát
+
+Máy (firmware 2.0.0 trở lên) mở được link Spotify và SoundCloud: một bài, playlist, album hoặc trang nghệ sĩ. Server đổi từng bài thành MP3 192 kbit/s có tên, ca sĩ và ảnh bìa, rồi máy lưu vào thẻ nhớ.
+
+- Âm thanh của Spotify được khóa nên server không lấy từ đó. Server chỉ đọc tên bài công khai rồi tìm bài cùng tên và cùng độ dài trên YouTube. Vài bài có thể ra bản khác.
+- Playlist Spotify phải để công khai và lấy được 100 bài đầu.
+- Lời chạy theo nhạc lấy từ lrclib.net. Server gửi tên bài và ca sĩ tới đó, không gửi gì khác.
+- Chỉ tải nhạc bạn có quyền dùng.
+
 ## Trình duyệt
 
 Máy có app **Trình duyệt** (firmware 1.8.0 trở lên). Trang web chạy trong một Chrome trên server này (container `custommp3-browser`, tối đa 1 GB RAM), máy nhận hình của trang và gửi lại chỗ bạn chạm.

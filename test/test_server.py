@@ -5,7 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "app"))
-import link
+import link, songs
 
 CODE, PORT = "0123456789", 18765
 KEY = link.derive(CODE)
@@ -137,6 +137,16 @@ try:
     check("no secret on the page", "google-secret" not in json.dumps(ask("/status", None, c)[1]) and "GOCSPX" not in json.dumps(ask("/status", None, c)[1]))
     check("signed out", call(dev, "/yt/logout")[1]["state"] == "none" and "google-secret" not in (Path(d.name) / "google.json").read_text() and FakeGoogle.revoked)
     check("no browser is said plainly", "trình duyệt" in call(dev, "/web?do=open&u=example.com")[1]["error"])
+    check("a Spotify cover needs a real id", call(dev, "/art?u=spotify%3Atrack%3A..%2Fx&w=88&h=88")[0] == 400 and call(dev, "/art?u=https%3A%2F%2Fscdn.co.example.com%2Fa&w=88&h=88")[0] == 400)
+    check("only links to music", all(call(dev, "/link?u=" + urllib.parse.quote(u, safe=""))[0] >= 400 for u in ("https://example.com/a", "http://127.0.0.1/", "file:///etc/passwd", "")))
+    check("a song needs an id or a name", call(dev, "/song?kind=soundcloud&id=..")[0] >= 400 and call(dev, "/song?kind=match&id=x")[0] >= 400)
+    check("titles are tidied", songs.tidy("Sơn Tùng M-TP - Lạc Trôi (Official MV) | HD", "Kênh") == ("Lạc Trôi", "Sơn Tùng M-TP"), songs.tidy("Sơn Tùng M-TP - Lạc Trôi (Official MV) | HD", "Kênh"))
+    want = ("Lạc Trôi", "Sơn Tùng M-TP")
+    pick = lambda t, d: songs.score(want, 233, {"title": t, "artist": "Sơn Tùng M-TP Official", "duration": d})
+    check("the original beats remixes and long mixes", pick("LẠC TRÔI", 234) > max(pick("Lạc Trôi remix", 233), pick("Lạc Trôi 1 hour", 3600), pick("Nơi này có anh", 233)))
+    check("lyrics are put in order", songs.lines("[00:12.50]hai\n[ar:x]\n[00:01.00][00:20.00]một") == [[1000, "một"], [12500, "hai"], [20000, "một"]])
+    t = songs.tag("Bài", "Ca sĩ", "Đĩa", b"\xff\xd8x")
+    check("the tag knows its size", t[:3] == b"ID3" and (t[6] << 21 | t[7] << 14 | t[8] << 7 | t[9]) == len(t) - 10 and b"image/jpeg" in t)
     check("bad ids refused", call(dev, "/yt/audio?id=..")[0] == 400 and call(dev, "/sc/audio?id=a")[0] == 400 and call(dev, "/nothing")[0] == 404)
     for _ in range(12):
         s = ask("/login", {"code": "9999999999"})[0]
