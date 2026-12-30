@@ -37,7 +37,7 @@ KEY = b""  # made from the code
 TAILSCALE = ipaddress.ip_network("100.64.0.0/10")
 logins = None
 slots = threading.BoundedSemaphore(3)  # conversions running at once
-ahead_slots = threading.BoundedSemaphore(1)  # and one that is saved on the card
+ahead_slots = threading.BoundedSemaphore(3)  # and those that are saved as files
 pictures = catalog.Cache()
 
 
@@ -258,7 +258,7 @@ class Handler(BaseHTTPRequestHandler):
         return True
 
     def stream(self, args, mime, what, vid, ahead=False, head=b""):
-        """args(fresh) looks the addresses up. ahead: the device saves the song on its card."""
+        """args(fresh) looks the addresses up. ahead: the song is saved as a file, on its way to nobody's ears."""
         title, room = monitor.titles.get(vid) or vid, ahead_slots if ahead else slots
         if not room.acquire(blocking=False):
             if not ahead:
@@ -293,7 +293,8 @@ class Handler(BaseHTTPRequestHandler):
             while first:
                 self.wfile.write(b"%x\r\n%b\r\n" % (len(first), first) if chunked else first)
                 run["bytes"] += len(first)
-                monitor.count(sent=len(first))
+                if self.from_device:
+                    monitor.count(sent=len(first))
                 first = p.stdout.read1(16384)
             if chunked and p.wait() == 0:
                 self.wfile.write(b"0\r\n\r\n")
@@ -405,6 +406,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"name": "custommp3-server", "version": VERSION, "device": monitor.online()})
             if u.path == "/status":
                 return self.reply(monitor.report() if self.signed_in() else {"error": "Chưa đăng nhập"}, 200 if self.signed_in() else 401)
+            if u.path in ("/link", "/song", "/lyrics", "/art") and self.signed_in():  # the page saves songs as files
+                return self.device_get(u.path, q)
             if self.device_ok():
                 self.device_get(u.path, q)
         except (OSError, yt_dlp.utils.YoutubeDLError, ValueError, KeyError, IndexError, TypeError, StopIteration, subprocess.TimeoutExpired) as e:
@@ -506,7 +509,7 @@ class Handler(BaseHTTPRequestHandler):
             cover = b""
             if q.get("art"):
                 try:
-                    cover = picture(q["art"], 300, 300)
+                    cover = picture(q["art"], 256, 256)
                 except Exception as e:  # the song matters more than its picture
                     print("cover:", str(e)[:120], flush=True)
             head = songs.tag(title, artist, q.get("album", ""), cover)

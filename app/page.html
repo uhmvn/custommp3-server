@@ -10,7 +10,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,"Seg
 header{background:var(--band);color:var(--band-ink)}
 header,main{padding:28px max(5vw,16px)}
 header>*,main>*{max-width:1040px;margin-inline:auto}
-h1{font-size:clamp(28px,5vw,42px);line-height:1.1;margin:0 0 6px}h2{font-size:20px;margin:32px auto 10px}
+h1{font-size:clamp(28px,5vw,42px);line-height:1.1;margin:0 auto 6px}h2{font-size:20px;margin:32px auto 10px}
 p{margin:0 auto}
 dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:18px;margin:24px auto 0}
 dt{font-size:14px}dd{margin:0;font-size:22px;font-weight:600;overflow-wrap:anywhere}
@@ -22,10 +22,16 @@ li time{flex:none;width:4.6em;color:var(--dim);font-variant-numeric:tabular-nums
 .none{color:var(--dim)}
 form{max-width:360px}label{display:block;margin-bottom:6px}
 input,button{font:inherit;width:100%;min-height:48px;padding:8px 14px;border-radius:8px;border:1px solid var(--dim);background:var(--bg);color:inherit}
-select{font:inherit;width:100%;min-height:48px;padding:8px;border-radius:8px;border:1px solid var(--dim);background:var(--bg);color:inherit}#code{font-size:22px;letter-spacing:.08em}#away,#accounts,#google{max-width:560px}#accounts p,#google p,#google li{margin-top:8px}#google a{color:inherit}#google ol{padding-left:1.4em;margin:0;list-style:decimal}#google ol li{display:list-item;border:0;padding:0}#g-user{font-size:2rem;font-weight:700;letter-spacing:.08em}#out,#g-change{background:none;border:1px solid var(--dim);color:inherit}#away div{margin-top:12px}#away p{margin-top:8px}code{overflow-wrap:anywhere}button{margin-top:12px;border:0;background:#10223a;color:#fff;font-weight:600;cursor:pointer}
+select{font:inherit;width:100%;min-height:48px;padding:8px;border-radius:8px;border:1px solid var(--dim);background:var(--bg);color:inherit}#code{font-size:22px;letter-spacing:.08em}#away,#accounts,#google{max-width:560px}#accounts p,#google p,#google li{margin-top:8px}#google a{color:inherit}#google ol{padding-left:1.4em;margin:0;list-style:decimal}#google ol li{display:list-item;border:0;padding:0}#g-user{font-size:2rem;font-weight:700;letter-spacing:.08em}#out,#g-change{background:none;border:1px solid var(--dim);color:inherit}#away div{margin-top:12px}#away p{margin-top:8px}code{overflow-wrap:anywhere}button{margin-top:12px;border:0;background:light-dark(#10223a,#1f5f87);color:#fff;font-weight:600;cursor:pointer}
 :focus-visible{outline:3px solid var(--fill);outline-offset:2px}
 footer{color:var(--dim);font-size:14px;margin-top:32px}
 [hidden]{display:none!important}
+#get{max-width:none}textarea{font:inherit;width:100%;padding:12px 14px;border-radius:8px;border:1px solid var(--dim);background:var(--bg);color:inherit;resize:vertical}#get>p,#got>p{color:var(--dim);margin-top:8px}
+#get button,#got button{width:auto;padding-inline:20px}#got h3{font-size:18px;margin:24px 0 4px}
+#got li{align-items:center;padding:4px 0}#got label{flex:1;display:flex;align-items:center;gap:12px;margin:0;min-height:48px;cursor:pointer}#got input{width:20px;min-height:20px;height:20px;flex:none;margin:0;accent-color:var(--fill)}
+#got label span{flex:1;overflow-wrap:anywhere}#got small{display:block;color:var(--dim);font-size:14px}#got li button{margin:0;background:none;border:1px solid var(--dim);color:inherit;flex:none}#got li em{flex:none;font-style:normal;font-size:14px;color:var(--dim)}#got li em.bad{color:var(--hot);max-width:14em}
+#go{position:sticky;bottom:0;background:var(--bg);border-top:1px solid var(--line);padding:12px 0;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}#go button{margin:0}#go p{flex:1 1 220px;margin:0}#go progress{flex:1 1 100%;width:100%;height:8px;accent-color:var(--fill)}
+button:disabled{opacity:.5;cursor:default}
 </style>
 <header>
   <h1 id="title">Server CustomMP3</h1>
@@ -40,6 +46,19 @@ footer{color:var(--dim);font-size:14px;margin-top:32px}
     <p id="wrong" class="bad" role="alert"></p>
   </form>
   <div id="data" hidden>
+    <h2>Tải nhạc MP3 về máy này</h2>
+    <form id="get">
+      <label for="links">Link Spotify hoặc SoundCloud, mỗi dòng một link: bài hát, playlist, album, ca sĩ</label>
+      <textarea id="links" rows="4" spellcheck="false" placeholder="https://open.spotify.com/playlist/…" required></textarea>
+      <button id="see">Mở danh sách bài</button>
+      <p id="get-say" role="status"></p>
+    </form>
+    <div id="got" hidden>
+      <div id="lists"></div>
+      <div id="go"><button type="button" id="all"></button><button type="button" id="stop" hidden>Dừng</button><p id="step" role="status"></p><progress id="bar" max="1" value="0" hidden></progress></div>
+      <p>Tải nhiều bài thì nhận một tệp ZIP. Giải nén rồi chép vào thư mục music của thẻ nhớ, giữ nguyên thư mục con để máy hiện thành playlist. Tệp .lrc đi kèm là lời bài hát.</p>
+      <p>Spotify không cho tải trực tiếp, nên server tìm bài cùng tên và cùng độ dài trên YouTube. Vài bài có thể ra bản khác. Playlist Spotify lấy được 100 bài đầu. Chỉ tải nhạc bạn có quyền dùng.</p>
+    </div>
     <h2>Đang truyền</h2><ul id="active"></ul>
     <h2>Dữ liệu gửi tới máy trong 60 phút</h2>
     <div id="bars" role="img"></div><p class="ends"><span>60 phút trước</span><span id="peak"></span><span>Bây giờ</span></p>
@@ -143,6 +162,94 @@ async function load(){
   }catch{$('sub').textContent='Không gọi được server, đang thử lại.'}
   timer=setTimeout(load,document.hidden?15000:2000);
 }
+// ---- songs as files: fetched two at a time, packed into a ZIP here in the browser
+let songs=[],halt=null;
+const safe=s=>(s||'').replace(/[\x00-\x1f\\/:*?"<>|]/g,' ').replace(/\s+/g,' ').replace(/^[ .]+|[ .]+$/g,'').slice(0,100).trim();
+const len=n=>n?Math.floor(n/60)+':'+String(n%60).padStart(2,'0'):'';
+const q=o=>new URLSearchParams(o).toString();
+function save(blob,name){const a=el('a','');a.href=URL.createObjectURL(blob);a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),6e4)}
+const table=Uint32Array.from({length:256},(_,n)=>{for(let k=0;k<8;k++)n=n&1?0xEDB88320^n>>>1:n>>>1;return n});
+async function crc(b){let c=~0;const r=b.stream().getReader();for(;;){const {done,value}=await r.read();if(done)return ~c>>>0;for(const x of value)c=table[(c^x)&255]^c>>>8}}
+class Zip{
+  parts=[];index=[];at=0;
+  async add(name,blob){
+    const n=new TextEncoder().encode(name),d=new Date(),h=new DataView(new ArrayBuffer(26));
+    [20,0x800,0,d.getHours()<<11|d.getMinutes()<<5|d.getSeconds()>>1,d.getFullYear()-1980<<9|d.getMonth()+1<<5|d.getDate()].forEach((v,i)=>h.setUint16(i*2,v,true));
+    h.setUint32(10,await crc(blob),true);h.setUint32(14,blob.size,true);h.setUint32(18,blob.size,true);h.setUint16(22,n.length,true);
+    const e=new DataView(new ArrayBuffer(14));e.setUint32(10,this.at,true);
+    this.index.push('PK\x01\x02\x14\0',h,e,n);this.count=(this.count||0)+1;
+    this.parts.push('PK\x03\x04',h,n,blob);this.at+=30+n.length+blob.size;
+  }
+  done(){
+    const dir=new Blob(this.index),e=new DataView(new ArrayBuffer(18));e.setUint16(4,this.count,true);e.setUint16(6,this.count,true);e.setUint32(8,dir.size,true);e.setUint32(12,this.at,true);
+    return new Blob([...this.parts,dir,'PK\x05\x06',e],{type:'application/zip'});
+  }
+}
+async function mp3(s,signal){
+  const u='song?'+q({kind:s.kind,id:s.id,title:s.title,artist:s.artist,album:s.folder,art:s.art||'',d:s.duration||0});
+  for(let n=0;;n++){
+    let why='Mất kết nối';
+    try{const r=await fetch(u,{signal});if(r.ok)return await r.blob();why=(await r.json()).error;if(r.status==401){show(false);n=9}}
+    catch(e){if(signal.aborted)throw e}
+    if(n>1)throw Error(why);
+    await new Promise(r=>setTimeout(r,2e3*(n+1)));
+  }
+}
+async function lrc(s,signal){
+  try{const r=await fetch('lyrics?'+q({title:s.title,artist:s.artist,d:s.duration||0}),{signal}),l=(await r.json()).lines||[];
+    return l.map(([t,x])=>`[${String(Math.floor(t/6e4)).padStart(2,'0')}:${(t%6e4/1e3).toFixed(2).padStart(5,'0')}]${x}`).join('\n')}catch{return ''}
+}
+function mark(s,t,bad){s.say.textContent=t;s.say.className=bad?'bad':''}
+function count(){const n=songs.filter(s=>s.box.checked).length;$('all').textContent=n>1?`Tải ${n} bài (ZIP)`:'Tải bài đã chọn';$('all').disabled=!n||!!halt;for(const s of songs)s.one.disabled=!!halt}
+async function fetchAll(list){
+  halt=new AbortController();const {signal}=halt,todo=[...list],used=new Set();let zip=new Zip,part=0,done=0,bad=0,why='',packing=Promise.resolve();
+  $('stop').hidden=$('bar').hidden=false;$('bar').value=0;count();
+  const title=new Set(list.map(s=>s.folder)).size==1&&list[0].folder||'Nhạc CustomMP3',step=()=>{$('bar').value=(done+bad)/list.length;$('step').textContent=`Xong ${done} trên ${list.length} bài`+(bad?`, ${bad} bài lỗi`:'')+'. Đừng đóng trang này.'};
+  const flush=last=>{if(zip.count){part++;save(zip.done(),safe(title)+(last&&part==1?'':` phần ${part}`)+'.zip')}zip=new Zip};
+  step();for(const s of list)mark(s,'Chờ');
+  async function work(){
+    for(let s;(s=todo.shift())&&!signal.aborted;){
+      mark(s,'Đang tải');
+      try{
+        const name=safe((s.artist?s.artist+' - ':'')+s.title)||s.id,b=await mp3(s,signal);
+        if(list.length==1)save(b,name+'.mp3');
+        else{
+          const words=await lrc(s,signal);let p=(s.folder?safe(s.folder)+'/':'')+name;while(used.has(p.toLowerCase()))p+=' 2';used.add(p.toLowerCase());
+          packing=packing.catch(()=>{}).then(async()=>{await zip.add(p+'.mp3',b);if(words)await zip.add(p+'.lrc',new Blob([words]));if(zip.at>1e9)flush(false)});await packing;
+        }
+        done++;mark(s,'Xong');s.box.checked=false;
+      }catch(e){if(signal.aborted){mark(s,'');break}bad++;why=e.message;mark(s,why,true)}
+      step();
+    }
+  }
+  await Promise.all([work(),work()]);await packing.catch(()=>{});
+  if(list.length>1)flush(true);
+  const stopped=signal.aborted;for(const s of todo)mark(s,'');
+  halt=null;$('stop').hidden=$('bar').hidden=true;count();
+  $('step').textContent=(stopped?'Đã dừng. ':'')+(done?`Đã tải ${done} bài`+(bad?`, ${bad} bài lỗi vẫn được chọn để tải lại`:'')+'.':stopped?'':'Không tải được: '+why);
+}
+$('get').onsubmit=async e=>{
+  e.preventDefault();const urls=$('links').value.match(/(https?:\/\/|spotify:)[^\s,;]+/g)||[],say=[];
+  if(!urls.length){$('get-say').textContent='Không thấy link nào trong ô.';return}
+  $('see').disabled=true;songs=[];$('lists').replaceChildren();$('step').textContent='';
+  for(const [i,u] of urls.entries()){
+    $('get-say').textContent=`Đang mở link ${i+1} trên ${urls.length}`;
+    try{
+      const r=await fetch('link?'+q({u})),j=await r.json();
+      if(r.status==401){show(false);break}if(!r.ok)throw Error(j.error);
+      const list=el('ul','');
+      for(const t of j.items){
+        const s={...t,folder:j.list?j.title:''},row=el('li',''),label=el('label',''),name=el('span',t.title);
+        s.box=el('input','');s.box.type='checkbox';s.box.checked=true;s.box.onchange=count;s.say=el('em','');s.one=el('button','MP3');s.one.type='button';s.one.setAttribute('aria-label','Tải MP3: '+t.title);s.one.onclick=()=>fetchAll([s]);
+        name.append(el('small',[t.artist,len(t.duration)].filter(Boolean).join(', ')));label.append(s.box,name);row.append(label,s.say,s.one);list.append(row);songs.push(s);
+      }
+      $('lists').append(el('h3',`${j.title}, ${j.items.length} bài từ ${j.site}`),list);
+    }catch(x){say.push(`Link ${i+1}: ${x.message}.`)}
+  }
+  $('get-say').textContent=say.join(' ');$('see').disabled=false;$('got').hidden=!songs.length;count();
+};
+$('all').onclick=()=>fetchAll(songs.filter(s=>s.box.checked));$('stop').onclick=()=>halt?.abort();
+addEventListener('beforeunload',e=>{if(halt)e.preventDefault()});
 $('login').onsubmit=async e=>{
   e.preventDefault();$('wrong').textContent='';
   try{

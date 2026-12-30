@@ -139,6 +139,9 @@ try:
     check("no browser is said plainly", "trình duyệt" in call(dev, "/web?do=open&u=example.com")[1]["error"])
     check("a Spotify cover needs a real id", call(dev, "/art?u=spotify%3Atrack%3A..%2Fx&w=88&h=88")[0] == 400 and call(dev, "/art?u=https%3A%2F%2Fscdn.co.example.com%2Fa&w=88&h=88")[0] == 400)
     check("only links to music", all(call(dev, "/link?u=" + urllib.parse.quote(u, safe=""))[0] >= 400 for u in ("https://example.com/a", "http://127.0.0.1/", "file:///etc/passwd", "")))
+    cookie = {"Cookie": ask("/login", {"code": CODE})[2]["Set-Cookie"].split(";")[0]}
+    check("the page may open links after signing in", ask("/link?u=x")[0] == 401 and ask("/link?u=x", headers=cookie)[0] == 502)
+    check("the page may not act as the device", ask("/yt/login", headers=cookie)[0] == 401)
     check("a song needs an id or a name", call(dev, "/song?kind=soundcloud&id=..")[0] >= 400 and call(dev, "/song?kind=match&id=x")[0] >= 400)
     check("titles are tidied", songs.tidy("Sơn Tùng M-TP - Lạc Trôi (Official MV) | HD", "Kênh") == ("Lạc Trôi", "Sơn Tùng M-TP"), songs.tidy("Sơn Tùng M-TP - Lạc Trôi (Official MV) | HD", "Kênh"))
     want = ("Lạc Trôi", "Sơn Tùng M-TP")

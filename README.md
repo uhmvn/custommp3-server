@@ -39,7 +39,11 @@ Tệp này có quyền như đăng nhập, đừng gửi cho ai. Server chỉ gi
 
 ## Tải nhạc và lời bài hát
 
-Máy (firmware 2.0.0 trở lên) mở được link Spotify và SoundCloud: một bài, playlist, album hoặc trang nghệ sĩ. Server đổi từng bài thành MP3 192 kbit/s có tên, ca sĩ và ảnh bìa, rồi máy lưu vào thẻ nhớ.
+Mở `http://<địa chỉ server>:8765` trên máy tính hoặc điện thoại ở nhà, đăng nhập bằng mã 10 số, rồi dán link Spotify hoặc SoundCloud vào mục Tải nhạc MP3 về máy này. Mỗi dòng một link: bài hát, playlist, album hoặc trang nghệ sĩ.
+
+Tải từng bài thì nhận một tệp MP3 192 kbit/s có tên, ca sĩ và ảnh bìa. Tải nhiều bài thì nhận tệp ZIP, mỗi playlist một thư mục, kèm lời bài hát (.lrc). Trên 1 GB thì chia thành nhiều phần. Giải nén rồi chép vào thư mục `music` của thẻ nhớ.
+
+Máy (firmware 2.0.0 trở lên) cũng mở được các link này để nghe thẳng, không lưu vào thẻ.
 
 - Âm thanh của Spotify được khóa nên server không lấy từ đó. Server chỉ đọc tên bài công khai rồi tìm bài cùng tên và cùng độ dài trên YouTube. Vài bài có thể ra bản khác.
 - Playlist Spotify phải để công khai và lấy được 100 bài đầu.
